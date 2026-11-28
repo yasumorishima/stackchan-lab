@@ -514,7 +514,7 @@ async def main():
                                        WEEK_DAILY['time'])
         good = ('8月3日(月)から8月9日(日)' in line
                 and '最高26.2〜32.1度' in line and '最低21.5〜25.5度' in line
-                and '雨が降りそうな日 3日(月)・6日(木)・7日(金)' in line)
+                and '雨が降りそうなのは 3日(月)・6日(木)・7日(金)' in line)
         ok = ok and good
         print('%-4s 週間: 気温の幅と雨の日: %s' % ('OK' if good else 'NG', line))
 
