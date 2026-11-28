@@ -284,7 +284,7 @@ def _week_line(shown: str, daily: dict, days: list) -> str:
         # 「ほか（5日）」は日付の 5 日と紛れる（声だと直せない）
         wet = "ほとんどの日が雨模様"
     else:
-        wet = "雨が降りそうな日 %s" % "・".join(rain)
+        wet = "雨が降りそうなのは %s" % "・".join(rain)
     return "%s %s 最高%.1f〜%.1f度 最低%.1f〜%.1f度 %s" % (
         shown, span, min(hi), max(hi), min(lo), max(lo), wet)
 
