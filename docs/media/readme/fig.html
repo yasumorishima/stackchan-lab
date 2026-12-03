@@ -1,0 +1,105 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&family=Noto+Color+Emoji&display=block" rel="stylesheet">
+<style>
+:root{--ink:#1f2a37;--sub:#5b6776;--blue:#1d5fbf;--sky:#e8f1fd;--line:#d6dee8;--org:#f08a24;--grn:#1f9d6b;--red:#d9534f}
+*{box-sizing:border-box}body{margin:0;background:#fff;font-family:'M PLUS Rounded 1c','Noto Color Emoji',sans-serif;color:var(--ink)}
+.fig{width:900px;padding:28px 32px;background:#fff}
+h2{margin:0 0 4px;font-size:28px;font-weight:800}.lead{margin:0 0 22px;color:var(--sub);font-size:17px}
+.e{font-family:'Noto Color Emoji'}
+/* flow */
+.flow{display:flex;align-items:stretch;gap:4px}
+.step{flex:1;background:var(--sky);border-radius:18px;padding:16px 12px;text-align:center}
+.step .e{font-size:42px;display:block;margin-bottom:6px}
+.step b{display:block;font-size:18px;margin-bottom:6px}.step span{font-size:13px;color:var(--sub);line-height:1.5}
+.arr{align-self:center;font-size:20px;color:var(--blue);font-weight:800}
+.home{margin-top:14px;border:2px dashed var(--blue);border-radius:14px;padding:10px 14px;font-size:15px;color:var(--blue)}
+/* grid */
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.card{border:2px solid var(--line);border-radius:16px;padding:14px 12px}
+.card .e{font-size:34px}.card b{display:block;font-size:18px;margin:4px 0}
+.card q{display:block;font-size:14px;color:var(--sub);quotes:"「" "」"}
+/* chat */
+.chat{height:350px;background:#f4f7fb;border-radius:20px;padding:20px 22px;display:flex;flex-direction:column;gap:12px}
+.msg{display:flex;gap:10px;align-items:flex-end;opacity:0;transform:translateY(8px)}
+.msg.on{opacity:1;transform:none}
+.msg .ava{font-size:34px;width:46px;text-align:center}
+.b{padding:12px 16px;border-radius:18px;font-size:19px;max-width:700px;line-height:1.5}
+.me{flex-direction:row-reverse}.me .b{background:var(--blue);color:#fff;border-bottom-right-radius:4px}
+.bot .b{background:#fff;border:2px solid var(--line);border-bottom-left-radius:4px}
+.bot.wait .b{background:#fff7ec;border-color:#f6c58e}
+.tag{font-size:13px;color:var(--sub);margin:0 56px}
+.chathead{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.clock{font-size:16px;color:var(--sub);background:#eef2f7;border-radius:10px;padding:4px 10px}
+/* timeline */
+.tl{margin:14px 0 6px}.tl .lab{font-size:17px;font-weight:800;margin-bottom:6px}
+.bar{display:flex;height:46px;border-radius:12px;overflow:hidden;font-size:15px;color:#fff}
+.bar div{display:flex;align-items:center;justify-content:center;padding:0 6px;white-space:nowrap}
+.sil{background:repeating-linear-gradient(45deg,#cfd6df,#cfd6df 8px,#e3e8ee 8px,#e3e8ee 16px);color:#56606c!important}
+.ax{display:flex;justify-content:space-between;font-size:13px;color:var(--sub);margin-top:4px}
+/* pipeline */
+.pipe{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+.pipe .step{padding:16px 8px;background:#fff;border:2px solid var(--line)}
+.pipe .step.chk{border-color:var(--grn);background:#effaf5}
+.note{margin-top:14px;font-size:15px;color:var(--sub);line-height:1.6}
+</style></head><body>
+
+<div class="fig" id="how">
+<h2>しくみ</h2><p class="lead">話しかけると、家の中のサーバーが聞いて、考えて、声で返します</p>
+<div class="flow">
+ <div class="step"><span class="e">🗣️</span><b>話しかける</b><span>「明日の<br>天気は？」</span></div><div class="arr">→</div>
+ <div class="step"><span class="e">👂</span><b>聞き取る</b><span>家のラズパイが<br>声を文字にする</span></div><div class="arr">→</div>
+ <div class="step"><span class="e">🧠</span><b>考える</b><span>さくらのAI<br>無料枠で使う</span></div><div class="arr">→</div>
+ <div class="step"><span class="e">🔍</span><b>調べる</b><span>天気・野球など<br>20 種類</span></div><div class="arr">→</div>
+ <div class="step"><span class="e">🔊</span><b>声で返す</b><span>1 文できたら<br>すぐ話し始める</span></div>
+</div>
+<div class="home">🏠 声を文字にするのも、声を作るのも、歌うのも家のラズパイの中。<b>声そのものは外のクラウドに送りません</b></div>
+</div>
+
+<div class="fig" id="can">
+<h2>できること</h2><p class="lead">こんなふうに話しかけられます</p>
+<div class="grid">
+ <div class="card"><span class="e">🌤️</span><b>天気</b><q>明日の天気は？</q><q>今週、雨降る？</q></div>
+ <div class="card"><span class="e">📰</span><b>ニュース</b><q>今日のニュース</q></div>
+ <div class="card"><span class="e">⚾</span><b>プロ野球</b><q>ベイスターズ勝ってる？</q><q>順位は？</q></div>
+ <div class="card"><span class="e">🎵</span><b>応援歌を歌う</b><q>牧の応援歌歌って</q><q>チャンステーマ1</q></div>
+ <div class="card"><span class="e">💴</span><b>お金</b><q>ドル円いくら？</q><q>日経平均は？</q></div>
+ <div class="card"><span class="e">⚠️</span><b>地震・警報・台風</b><q>さっきの地震どこ？</q></div>
+ <div class="card"><span class="e">🚃</span><b>電車</b><q>電車止まってる？</q></div>
+ <div class="card"><span class="e">✈️</span><b>旅行</b><q>燃油サーチャージは？</q><q>渡航情報</q></div>
+ <div class="card"><span class="e">🥵</span><b>熱中症</b><q>熱中症だいじょうぶ？</q></div>
+ <div class="card"><span class="e">📅</span><b>今日は何の日</b><q>今日は何の日？</q></div>
+ <div class="card"><span class="e">🌙</span><b>月・日の出</b><q>今日の月は？</q></div>
+ <div class="card"><span class="e">🇺🇸</span><b>メジャーリーグ</b><q>大谷の今季の成績</q></div>
+</div></div>
+
+<div class="fig" id="wait">
+<h2>黙って待たせない</h2><p class="lead">調べものに時間がかかっても、無言の間をつくりません</p>
+<div class="tl"><div class="lab">以前</div>
+<div class="bar"><div class="sil" style="width:62%">……（無言で調べている）……</div><div style="width:38%;background:var(--blue)">答え</div></div></div>
+<div class="tl"><div class="lab">いま</div>
+<div class="bar"><div class="sil" style="width:18%">1.8 秒</div><div style="width:18%;background:var(--org)">ちょっと待ってね</div><div style="width:26%;background:#f6b066">豆知識でつなぐ</div><div style="width:38%;background:var(--blue)">お待たせ。答え</div></div>
+<div class="ax"><span>話し終わり</span><span>調べ終わり</span></div></div>
+<p class="note">1.8 秒たっても最初の 1 文が出なければ、先に「ちょっと待ってね」。それでも調べ終わらなければ、確かな豆知識を話してつなぎます。</p>
+</div>
+
+<div class="fig" id="song">
+<h2>応援歌を歌えるようになるまで</h2><p class="lead">歌詞と旋律を、1 曲ずつ確かめながら用意しています</p>
+<div class="pipe">
+ <div class="step"><span class="e">🎮</span><b>譜面を探す</b><span>野球ゲームの<br>応援歌エディタの動画</span></div>
+ <div class="step"><span class="e">👀</span><b>音符を読む</b><span>動画の画面から<br>音の高さと長さを読む</span></div>
+ <div class="step chk"><span class="e">✅</span><b>確かめる</b><span>別の動画でも読んで<br>同じ音になるか</span></div>
+ <div class="step"><span class="e">📝</span><b>歌詞をのせる</b><span>公式の歌詞を 1 音ずつ<br>「は→わ」も直す</span></div>
+ <div class="step"><span class="e">🎤</span><b>歌う</b><span>歌声を合成して<br>本体から流す</span></div>
+</div>
+<p class="note">選手の応援歌 13 人分＋捕手のテーマ、チームの応援歌 14 曲。「オイ！」などの掛け声は歌いません。<br>聴いてもらって「ずれてる」と言われたら、その曲を直します。</p>
+</div>
+
+<div class="fig" id="chatfig">
+<div class="chathead"><h2 style="margin:0">会話のようす（イメージ）</h2><span class="clock" id="clk">0.0 秒</span></div>
+<div class="chat">
+ <div class="msg me" id="m1"><div class="ava e">🙂</div><div class="b">スタックちゃん、今週雨降る？</div></div>
+ <div class="msg bot wait" id="m2"><div class="ava e">🤖</div><div class="b">ちょっと待ってね。</div></div>
+ <div class="msg bot wait" id="m3"><div class="ava e">🤖</div><div class="b">そういえば、虹は太陽を背にしたときにしか見えないんだよ。</div></div>
+ <div class="msg bot" id="m4"><div class="ava e">🤖</div><div class="b">お待たせ。雨が降りそうなのは木曜と金曜だよ。傘を忘れないでね。</div></div>
+</div></div>
+</body></html>
