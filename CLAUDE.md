@@ -20,6 +20,19 @@
 - `yasumorishima/stackchan-cache`: 本番の `cache/`（`songs/` 音源と歌・`sheets/` 譜面・`marts/` MLB の表）。
   音源と歌詞は公開レポ（このレポ）に入れない
 
+## 公開側に書かないもの（2026-12-06）
+
+このリポジトリは公開です。次のものはここに書かず、非公開の `yasumorishima/stackchan-muse-bridge` の `notes/` に書きます
+（README の「関連リポジトリ（非公開）」にリンクがあります）。
+
+- 接続先のアドレス、開けているポートの一覧、ファイアウォールや VPN の設定
+- 機器の ID（MAC・Client-Id）
+- 鍵やトークンの置き場と渡し方
+
+試験に実機の MAC と Client-Id が残っています（`server/test_broken_mcp.py`・`test_hello_grace.py`・`test_firmware_handshake.py`）。
+次に `server/` を変える PR で、ほかの試験と同じ `aa:bb:cc:dd:ee:NN` の形の架空の値へ替えます。
+`server/` を変えると本番が入れ替わって本体の接続が切れるので、これだけの PR は出しません。
+
 ## LLM（決定済み・調べ直さない）
 - 🔴 **無償枠で動かすのが絶対**（user 2026-11-05）。有料になるモデル・API には試験でも投げない
 - **さくらの gpt-oss-120b のまま**（user 決定 2026-11-05）。さくらで無償枠（月 3,000 回）があるのはこれだけ。
