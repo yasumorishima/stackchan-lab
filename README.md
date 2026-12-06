@@ -75,6 +75,16 @@ https://github.com/user-attachments/assets/c8362b72-3d51-4fe3-9bae-85891034855b
 | [自前サーバーの実装](server/) | 本体の接続先をこのサーバーへ向けるための実装一式。OTA と WebSocket、ローカル音声認識、VOICEVOX での読み上げ、MCP のツール呼び出し。実機なしで検証するための試験クライアントとモックつき |
 | [クラウドから本番（RPi5）へ出す](docs/pi-deploy.md) | Pi が 2 分ごとに `main` を見て、変わったファイルを 8003 番の写しで試験してから本番へ入れ替える仕組み。結果は非公開の `stackchan-logs` の `deploy/LATEST.md`。Pi で何かを走らせる依頼（`ops/requests/`）の書き方つき |
 
+## 関連リポジトリ（非公開）
+
+自分たちが探しやすいように置いているリンクです。非公開なので、外からは開けません。
+
+| リポジトリ | 内容 |
+|---|---|
+| [stackchan-muse-bridge](https://github.com/yasumorishima/stackchan-muse-bridge) 🔒 *(private)* | クラウド側のアシスタントとスタックちゃんの声で話すためのブリッジの下書き。接続先・機器の ID・ファイアウォールの設定のように、公開側に書かないメモの置き場でもあります |
+| [stackchan-logs](https://github.com/yasumorishima/stackchan-logs) 🔒 *(private)* | サーバーのログと、本番へ出した結果（`deploy/LATEST.md`） |
+| [stackchan-cache](https://github.com/yasumorishima/stackchan-cache) 🔒 *(private)* | 歌の譜面と音のキャッシュ |
+
 ## 要点だけ先に
 
 初期設定でアプリが `No devices found` を返す場合、**Bluetooth の権限ではなく出荷時ファームウェアが古いことが原因**の可能性があります。シリアルログを見ると BLE 接続とハンドシェイクは成功していて、アプリ側が応答の検証段階で止まっていました。
