@@ -329,6 +329,31 @@ async def main():
                 + "* [[ジョゼフ・プリーストリー]]が[[酸素]]を発見（[[1774年]]）" + NL
                 + "* [[ベナン]]独立（[[1960年]]）" + NL + NL
                 + "== [[8月2日]] ==" + NL + "* 別の日の話")
+        # 調べもの（Wikipedia 検索）: 1 位の冒頭を縮め、読みの括弧を落とす
+        pages = [{"index": 2, "title": "オーロラ姫", "extract": "別の話。"},
+                 {"index": 1, "title": "オーロラ",
+                  "extract": "オーロラ（英: aurora）は、天体の極域に見られる大気の発光現象である。" * 6}]
+        st = server_tools._search_text(pages)
+        good = (st.startswith("Wikipedia「オーロラ」より: オーロラは、天体の極域")
+                and "英:" not in st and "オーロラ姫" in st
+                and len(st) < server_tools.SEARCH_MAX_CHARS + 60)
+        ok = ok and good
+        print("%-4s _search_text -> %s" % ("OK" if good else "NG", st[:50]))
+        good = server_tools._search_text([]) == "" and "search_web" in [
+            x["function"]["name"] for x in server_tools.specs()]
+        ok = ok and good
+        print("%-4s search_web が道具一覧にある・空なら空" % ("OK" if good else "NG"))
+        real_url = server_tools.SEARCH_URL
+        server_tools.SEARCH_URL = "http://127.0.0.1:9/"
+        text = await server_tools.call(s, "search_web", {"query": "オーロラ"})
+        good = text.startswith("error:")
+        ok = ok and good
+        print("%-4s 検索先が死んだら error で返す: %s" % ("OK" if good else "NG", text))
+        server_tools.SEARCH_URL = real_url
+        text = await server_tools.call(s, "search_web", {"query": ""})
+        good = text.startswith("error:")
+        ok = ok and good
+        print("%-4s 空の質問は error" % ("OK" if good else "NG"))
         ev = server_tools._onthisday_parse(WIKI, 8, 1)
         good = (len(ev) == 2 and ev[0] == "1774年にジョゼフ・プリーストリーが酸素を発見"
                 and ev[1] == "1960年にベナン独立")

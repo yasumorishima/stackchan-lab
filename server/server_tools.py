@@ -1260,6 +1260,71 @@ async def get_onthisday(session, args, ctx=None) -> str:
     return head + "、".join(picks) + "、などです。"
 
 
+# ---- 調べもの（Wikipedia 検索） ---------------------------------------------
+# 🔴 無償枠が絶対（user 2026-11-05）。さくらの AI Engine に検索は無く、OpenRouter の
+# :online は有料の Exa なので使えない。鍵も料金も要らない Wikipedia の検索 API で、
+# 人物・場所・もの・言葉など、ほかの道具で答えられない質問を調べる（user 2026-12-14
+# 「質問されたとき、検索すればいいのに」）。最新の出来事は載っていないことがある。
+# UA を付けないと 403。クラウドの共有 IP は回数制限で弾かれるが、家の Pi からは届く。
+SEARCH_URL = os.environ.get("SEARCH_URL", "https://ja.wikipedia.org/w/api.php")
+SEARCH_TIMEOUT = float(os.environ.get("SEARCH_TIMEOUT", "4"))
+SEARCH_MAX_CHARS = int(os.environ.get("SEARCH_MAX_CHARS", "260"))
+SEARCH_CACHE_TTL = float(os.environ.get("SEARCH_CACHE_TTL", "86400"))
+SEARCH_UA = "stackchan-server/1.0 (https://github.com/yasumorishima/stackchan-lab)"
+
+_search_cache = {}   # {query: (取得時刻 monotonic, 結果の文)}
+
+
+def _search_text(pages: list, max_chars: int = SEARCH_MAX_CHARS) -> str:
+    """検索の順位で並べ、1 位の冒頭を読み上げ向けに縮める。他は題名だけ添える。"""
+    pages = sorted((p for p in pages if p.get("extract")),
+                   key=lambda p: p.get("index", 99))
+    if not pages:
+        return ""
+    top = pages[0]
+    body = re.sub(r"\s+", " ", top["extract"]).strip()
+    # 読みの括弧（「（よみ、英: ...）」）は読み上げると長いので落とす
+    body = re.sub(r"[（(][^）)]{0,80}[）)]", "", body)
+    if len(body) > max_chars:
+        cut = body.rfind("。", 0, max_chars)
+        body = body[:cut + 1] if cut > 40 else body[:max_chars] + "…"
+    out = "Wikipedia「%s」より: %s" % (top.get("title", ""), body)
+    others = [p.get("title", "") for p in pages[1:3]]
+    if others:
+        out += "（ほかの候補: %s）" % "、".join(others)
+    return out
+
+
+async def search_web(session, args, ctx=None) -> str:
+    q = " ".join(str((args or {}).get("query", "")).split())[:60]
+    if not q:
+        return "error: 何を調べるか分かりませんでした"
+    now = time.monotonic()
+    hit = _search_cache.get(q)
+    if hit and now - hit[0] < SEARCH_CACHE_TTL:
+        return hit[1]
+    params = {"action": "query", "generator": "search", "gsrsearch": q,
+              "gsrlimit": "3", "prop": "extracts", "exintro": "1",
+              "explaintext": "1", "exsentences": "4", "redirects": "1",
+              "format": "json", "formatversion": "2"}
+    try:
+        async with session.get(SEARCH_URL, params=params,
+                               headers={"User-Agent": SEARCH_UA},
+                               timeout=aiohttp.ClientTimeout(total=SEARCH_TIMEOUT)) as r:
+            if r.status != 200:
+                raise RuntimeError("wikipedia %d" % r.status)
+            data = json.loads(await r.read())
+    except Exception as e:  # noqa: BLE001
+        log.warning("search unavailable: %s: %s", type(e).__name__, e)
+        return "error: いま調べる先が応答しません"
+    text = _search_text((data.get("query") or {}).get("pages") or [])
+    if not text:
+        return "見つかりませんでした（「%s」は Wikipedia に載っていません）" % q
+    _search_cache[q] = (now, text)
+    _trim(_search_cache)
+    return text
+
+
 # ---- 月齢・日の出日の入り（計算のみ・外部通信なし） --------------------------
 # 日の出入りは NOAA の簡易式、月齢は既知の新月（2000-01-06 18:14 UTC）からの
 # 朔望月周期で求める。どちらも数分の誤差があるが読み上げには十分。
@@ -2936,6 +3001,23 @@ SPECS = [{
 }, {
     "type": "function",
     "function": {
+        "name": "search_web",
+        "description": "人物・場所・もの・言葉の意味・歴史・作品などを Wikipedia で調べる。"
+                       "ほかの道具で答えられない質問で、確かに知っているとは言えない時は、"
+                       "分からないと言う前にまずこれで調べる。天気・ニュース・株価・"
+                       "野球の試合などは専用の道具を使う。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string",
+                          "description": "調べる言葉（名詞で短く。例: オーロラ、徳川家康、ブラックホール）"},
+            },
+            "required": ["query"],
+        },
+    },
+}, {
+    "type": "function",
+    "function": {
         "name": "get_quake",
         "description": "最近あった地震（いつ・どこ・マグニチュード・最大震度）を調べる。"
                        "「さっき地震あった？」「揺れたのどこ？」「地震どうなってる？」"
@@ -3174,6 +3256,7 @@ HANDLERS = {"get_weather": get_weather, "get_usdjpy": get_usdjpy,
             "get_typhoon": get_typhoon,
             "get_heat": get_heat,
             "get_onthisday": get_onthisday,
+            "search_web": search_web,
             "get_sky": get_sky,
             "get_train": get_train,
             "get_fuel_surcharge": get_fuel_surcharge,
