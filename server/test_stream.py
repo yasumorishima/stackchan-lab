@@ -130,6 +130,45 @@ async def main():
           repr(parts))
     check("見出しごとに文を切る", len(parts) >= 3, repr(parts))
 
+    # 9) Wikipedia で調べたら、答えの前に「ウィキペディアで確認しました。」と言う
+    #    （user 2026-12-14「wikiで確認しました、のコメントはすること」）
+    async def run_search(found):
+        turn = []
+
+        async def chat(session, msgs, tools=None, on_delta=None, **kw):
+            turn.append(1)
+            if len(turn) == 1:
+                return {"role": "assistant", "content": "", "tool_calls": [
+                    {"id": "s1", "type": "function", "function": {
+                        "name": "search_web", "arguments": '{"query": "オーロラ"}'}}]}
+            text = "オーロラは空が光る現象だよ。"
+            if on_delta:
+                await on_delta(text)
+            return {"role": "assistant", "content": text}
+
+        async def tool(name, args):
+            return ("Wikipedia「オーロラ」より: 天体の極域の発光現象。" if found
+                    else "見つかりませんでした")
+
+        app.sakura_chat, app.LLM_BACKEND = chat, "sakura"
+        try:
+            q = asyncio.Queue()
+            feed = app.SentenceFeed(q)
+            reply, _ = await app.respond(None, [{"role": "user", "content": "オーロラって何"}],
+                                         tools=[], call_tool=tool, feed=feed)
+            await feed.close()
+            return reply, [x async for x in app._aiter_queue(q)]
+        finally:
+            app.sakura_chat, app.LLM_BACKEND = real_chat, real_backend
+
+    reply, parts = await run_search(True)
+    check("調べたら先に「ウィキペディアで確認しました」",
+          parts and parts[0] == app.WIKI_NOTE and reply.startswith(app.WIKI_NOTE)
+          and "オーロラは" in "".join(parts), repr(parts))
+    reply, parts = await run_search(False)
+    check("見つからなければ言わない",
+          app.WIKI_NOTE not in "".join(parts) and app.WIKI_NOTE not in reply, repr(parts))
+
 asyncio.run(main())
 print("")
 print("%d/%d" % (ok, ok + ng))

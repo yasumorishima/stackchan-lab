@@ -1677,6 +1677,7 @@ async def respond(session, history, tools=None, call_tool=None, feed=None):
     verbatim = False
     lyrics = None        # 歌詞の道具が返した本文（読むべきもの）
     sang = False         # 歌を用意できた。この後の本文は読まない
+    wiki = ""            # Wikipedia で調べられたら、答えの前に一言そえる
     for _ in range(MAX_TOOL_ROUNDS):
         # feed があれば流しながら受け取る（1 文できた時点で読み上げが始まる）。
         # 歌詞を受け取った後の番は流さない＝読む前に歌詞が入っているか確かめる
@@ -1703,7 +1704,7 @@ async def respond(session, history, tools=None, call_tool=None, feed=None):
                 log.warning("空の応答（本文=%r）",
                             (msg.get("content") or "")[:120])
                 reply = FALLBACK_REPLY
-            return reply, trace
+            return wiki + reply, trace
         for c in calls:
             if not c.get("id"):
                 # id を返さない実装（ローカルのモデル等）がある。空 id を履歴に
@@ -1744,6 +1745,12 @@ async def respond(session, history, tools=None, call_tool=None, feed=None):
                     lyrics = str(result)
                 if feed is not None:
                     feed.verbatim = True   # 応援歌は繰り返しも読む
+            if (name == "search_web" and not wiki
+                    and str(result).startswith("Wikipedia")):
+                # 何を元に答えたかを言う（user 2026-12-14「wikiで確認しました、のコメントはすること」）
+                wiki = WIKI_NOTE
+                if feed is not None:
+                    await feed.add(WIKI_NOTE + "\n")
             log.info("tool %s(%s) -> %s", name, args, str(result)[:200])
             out = {"role": "tool", "tool_call_id": c["id"],
                    "content": str(result)}
@@ -1764,6 +1771,9 @@ async def respond(session, history, tools=None, call_tool=None, feed=None):
             # 実機 2026-11-09 18:02・user 2026-11-14「なんで調べないの？」）
             return "", trace
     return "うまく答えられませんでした。", trace
+
+
+WIKI_NOTE = "ウィキペディアで確認しました。"
 
 
 def has_lyrics(reply, lyrics) -> bool:
