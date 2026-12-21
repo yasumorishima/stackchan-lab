@@ -723,11 +723,33 @@ NEWS_COUNT = int(os.environ.get("NEWS_COUNT", "3"))
 NEWS_CACHE_TTL = float(os.environ.get("NEWS_CACHE_TTL", "600"))
 NEWS_STALE_MAX = float(os.environ.get("NEWS_STALE_MAX", "21600"))
 
-_news_cache = []   # [(取得時刻 monotonic, [見出し])] を 1 件だけ
+# 分野ごとの RSS。モデルは「経済ニュース」でも引数なしで呼ぶ（実機 2026-11-07:
+# 主なニュースを読んだ）ので、分野はモデルに任せず、言われた言葉から決める。
+# （番号, 読み上げの名前, 言われ方）
+NEWS_GENRES = [
+    ("5", "経済", re.compile(r"経済|景気|ビジネス")),
+    ("4", "政治", re.compile(r"政治|国会")),
+    ("7", "スポーツ", re.compile(r"スポーツ")),
+    ("6", "国際", re.compile(r"国際|海外|世界")),
+    ("3", "科学と文化", re.compile(r"科学|文化|サイエンス")),
+    ("2", "暮らし", re.compile(r"暮らし|くらし|生活")),
+    ("1", "社会", re.compile(r"社会")),
+]
+
+_news_cache = {}   # {分野の番号: (取得時刻 monotonic, [見出し])}
 
 
-async def _news_fetch(session):
-    async with session.get(NEWS_URL, headers={"User-Agent": "Mozilla/5.0"},
+def news_genre(text: str) -> tuple:
+    """言われた言葉から（分野の番号, 読み上げの名前）を返す。無ければ主なニュース。"""
+    for cat, name, pat in NEWS_GENRES:
+        if pat.search(text or ""):
+            return cat, name
+    return "0", "主な"
+
+
+async def _news_fetch(session, cat="0"):
+    url = NEWS_URL.replace("cat0.xml", "cat%s.xml" % cat)
+    async with session.get(url, headers={"User-Agent": "Mozilla/5.0"},
                            timeout=aiohttp.ClientTimeout(total=10)) as r:
         raw = await r.read()
         if r.status != 200:
@@ -742,24 +764,26 @@ async def _news_fetch(session):
 
 async def get_news(session, args, ctx=None) -> str:
     now = time.monotonic()
-    if _news_cache and now - _news_cache[0][0] < NEWS_CACHE_TTL:
-        ts, titles = _news_cache[0]
+    cat, name = news_genre((ctx or {}).get("utterance"))
+    hit = _news_cache.get(cat)
+    if hit and now - hit[0] < NEWS_CACHE_TTL:
+        ts, titles = hit
     else:
         try:
-            titles = await _news_fetch(session)
+            titles = await _news_fetch(session, cat)
             ts = now
-            _news_cache[:] = [(ts, titles)]
+            _news_cache[cat] = (ts, titles)
         except Exception as e:
             log.warning("news unavailable: %s: %s", type(e).__name__, e)
-            if _news_cache and now - _news_cache[0][0] < NEWS_STALE_MAX:
-                ts, titles = _news_cache[0]
+            if hit and now - hit[0] < NEWS_STALE_MAX:
+                ts, titles = hit
             else:
                 return "error: いまニュースを取れませんでした（取得先が応答しません）"
     age = now - ts
     stale = "%d分前の情報です。" % int(age / 60) if age > 900 else ""
     # この文はモデルを通さずそのまま読む（app.READ_AS_IS_TOOLS）。見出しごとに
     # 文を切り、読み上げの切れ目で割り込みを聞けるようにする
-    return ("主なニュースです。" + "".join(
+    return ("%sニュースです。" % (name if cat == "0" else name + "の") + "".join(
         t.rstrip("。") + "。" for t in titles[:NEWS_COUNT]) + "以上です。" + stale)
 
 
@@ -3023,7 +3047,8 @@ SPECS = [{
     "function": {
         "name": "get_news",
         "description": "きょうの主なニュースの見出しを調べる。「ニュース教えて」"
-                       "「何かニュースあった？」などに使う。",
+                       "「何かニュースあった？」「経済ニュース」「スポーツのニュース」"
+                       "など、分野を言われた時もこれを使う。",
         "parameters": {"type": "object", "properties": {}},
     },
 }, {

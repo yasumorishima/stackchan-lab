@@ -840,6 +840,17 @@ async def main():
         if text.startswith("error:") or "主なニュース" not in text:
             ok = False
 
+        # 分野を言われたらその分野の見出し（実機 2026-11-07「経済ニュース」）
+        for said, head in [("経済ニュース", "経済のニュースです。"),
+                           ("スポーツのニュース教えて", "スポーツのニュースです。"),
+                           ("今日のニュース", "主なニュースです。")]:
+            got = await server_tools.call(s, "get_news", {"": ""}, {"utterance": said})
+            good = got.startswith(head) and got.count("。") >= 4
+            if said == "経済ニュース":
+                good = good and got.split("。")[1:] != text.split("。")[1:]
+            ok = ok and good
+            print("%-4s ニュースの分野「%s」 -> %s" % ("OK" if good else "NG", said, got[:80]))
+
         # 取得先が死んでいる: 新しいキャッシュがあればそのまま読む
         real_news = server_tools.NEWS_URL
         server_tools.NEWS_URL = "http://127.0.0.1:9/rss"
@@ -848,9 +859,9 @@ async def main():
         if text.startswith("error:"):
             ok = False
         # 古すぎる値は使わない
-        server_tools._news_cache[:] = [(
+        server_tools._news_cache["0"] = (
             server_tools.time.monotonic() - server_tools.NEWS_STALE_MAX - 60,
-            ["古い見出し"])]
+            ["古い見出し"])
         text = await server_tools.call(s, "get_news", {})
         print("%-28s %s" % ("古すぎる値は使わない", text))
         if "取れませんでした" not in text:
