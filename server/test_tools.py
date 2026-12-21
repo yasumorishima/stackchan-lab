@@ -6,6 +6,7 @@
   ./.venv/bin/python test_tools.py
 """
 import asyncio
+import json
 import os
 import sys
 
@@ -28,6 +29,60 @@ CASES = [
 
 import datetime as _dt
 NL = chr(10)
+
+
+class _WikiResp:
+    status = 200
+
+    def __init__(self, data):
+        self.data = data
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def read(self):
+        return json.dumps(self.data).encode()
+
+
+class _Wiki:
+    """題名で聞かれたら exact、検索なら found を返す偽の Wikipedia。"""
+    def __init__(self, exact, found):
+        self.exact, self.found = exact, found
+
+    def get(self, url, params=None, **kw):
+        return _WikiResp(self.exact if "titles" in params else self.found)
+
+
+async def _check_search_pick() -> bool:
+    def q(*pages):
+        return {"query": {"pages": list(pages)}}
+    ie = {"title": "徳川家康", "extract": "徳川家康は、江戸幕府の初代将軍。"}
+    baku = {"title": "江戸幕府", "index": 1, "extract": "江戸幕府は、武家政権。"}
+    amb = {"title": "徳川家康", "extract": "次のものがある。",
+           "pageprops": {"disambiguation": ""}}
+    miss = {"title": "徳川家康", "missing": True}
+    err = {"error": {"code": "ratelimited"}}
+    cases = [
+        ("同じ名前のページを先に", q(ie), q(baku, dict(ie, index=2)),
+         "Wikipedia「徳川家康」より: 徳川家康は、江戸幕府の初代将軍。（ほかの候補: 江戸幕府）"),
+        ("曖昧さ回避は使わない", q(amb), q(baku), "Wikipedia「江戸幕府」より"),
+        ("題名が無ければ検索の 1 位", q(miss), q(baku), "Wikipedia「江戸幕府」より"),
+        ("片方が失敗しても答える", q(ie), err, "Wikipedia「徳川家康」より"),
+        ("200 でも中身が失敗なら error", err, err, "error:"),
+        ("題名も検索も無ければ見つからない", q(miss), {}, "見つかりませんでした"),
+    ]
+    ok = True
+    for name, exact, found, want in cases:
+        server_tools._search_cache.clear()
+        text = await server_tools.search_web(_Wiki(exact, found), {"query": "徳川家康"})
+        good = text.startswith(want)
+        ok = ok and good
+        print("%-4s 検索: %s -> %s" % ("OK" if good else "NG", name, text[:60]))
+    server_tools._search_cache.clear()
+    return ok
 
 
 async def main():
@@ -354,6 +409,8 @@ async def main():
         good = text.startswith("error:")
         ok = ok and good
         print("%-4s 空の質問は error" % ("OK" if good else "NG"))
+        good = await _check_search_pick()
+        ok = ok and good
         ev = server_tools._onthisday_parse(WIKI, 8, 1)
         good = (len(ev) == 2 and ev[0] == "1774年にジョゼフ・プリーストリーが酸素を発見"
                 and ev[1] == "1960年にベナン独立")

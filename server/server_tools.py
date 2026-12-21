@@ -1276,8 +1276,15 @@ _search_cache = {}   # {query: (取得時刻 monotonic, 結果の文)}
 
 
 def _search_text(pages: list, max_chars: int = SEARCH_MAX_CHARS) -> str:
-    """検索の順位で並べ、1 位の冒頭を読み上げ向けに縮める。他は題名だけ添える。"""
-    pages = sorted((p for p in pages if p.get("extract")),
+    """検索の順位で並べ、1 位の冒頭を読み上げ向けに縮める。他は題名だけ添える。
+    同じページが二度来たら（題名一致と検索の両方）順位が上の方だけ残す。"""
+    best = {}
+    for p in pages:
+        t = p.get("title", "")
+        if p.get("extract") and (t not in best
+                                 or p.get("index", 99) < best[t].get("index", 99)):
+            best[t] = p
+    pages = sorted(best.values(),
                    key=lambda p: p.get("index", 99))
     if not pages:
         return ""
@@ -1295,7 +1302,26 @@ def _search_text(pages: list, max_chars: int = SEARCH_MAX_CHARS) -> str:
     return out
 
 
+async def _wiki_pages(session, params: dict) -> list:
+    """Wikipedia に 1 回聞いて、ページの一覧を返す。200 でも中身が失敗なら例外。"""
+    params = dict({"action": "query", "prop": "extracts|pageprops",
+                   "ppprop": "disambiguation", "exintro": "1",
+                   "explaintext": "1", "exsentences": "4", "redirects": "1",
+                   "format": "json", "formatversion": "2"}, **params)
+    async with session.get(SEARCH_URL, params=params,
+                           headers={"User-Agent": SEARCH_UA},
+                           timeout=aiohttp.ClientTimeout(total=SEARCH_TIMEOUT)) as r:
+        if r.status != 200:
+            raise RuntimeError("wikipedia %d" % r.status)
+        data = json.loads(await r.read())
+    if data.get("error"):
+        raise RuntimeError("wikipedia %s" % data["error"].get("code"))
+    return (data.get("query") or {}).get("pages") or []
+
+
 async def search_web(session, args, ctx=None) -> str:
+    """題名の一致と検索を同時に聞く。検索の 1 位は同じ名前のページとは限らない
+    （2026-12-22 実測: 「徳川家康」の 1 位が「江戸幕府」）ので、一致した方を先にする。"""
     q = " ".join(str((args or {}).get("query", "")).split())[:60]
     if not q:
         return "error: 何を調べるか分かりませんでした"
@@ -1303,25 +1329,27 @@ async def search_web(session, args, ctx=None) -> str:
     hit = _search_cache.get(q)
     if hit and now - hit[0] < SEARCH_CACHE_TTL:
         return hit[1]
-    params = {"action": "query", "generator": "search", "gsrsearch": q,
-              "gsrlimit": "3", "prop": "extracts", "exintro": "1",
-              "explaintext": "1", "exsentences": "4", "redirects": "1",
-              "format": "json", "formatversion": "2"}
-    try:
-        async with session.get(SEARCH_URL, params=params,
-                               headers={"User-Agent": SEARCH_UA},
-                               timeout=aiohttp.ClientTimeout(total=SEARCH_TIMEOUT)) as r:
-            if r.status != 200:
-                raise RuntimeError("wikipedia %d" % r.status)
-            data = json.loads(await r.read())
-    except Exception as e:  # noqa: BLE001
+    exact, found = await asyncio.gather(
+        _wiki_pages(session, {"titles": q.replace("|", " ")}),
+        _wiki_pages(session, {"generator": "search", "gsrsearch": q,
+                              "gsrlimit": "3"}),
+        return_exceptions=True)
+    failed = [e for e in (exact, found) if isinstance(e, BaseException)]
+    for e in failed:
         log.warning("search unavailable: %s: %s", type(e).__name__, e)
-        return "error: いま調べる先が応答しません"
-    text = _search_text((data.get("query") or {}).get("pages") or [])
+    pages = [] if isinstance(found, BaseException) else list(found)
+    if not isinstance(exact, BaseException):
+        # 曖昧さ回避のページは「次のものがある」だけなので先頭にしない
+        pages += [dict(p, index=0) for p in exact
+                  if "disambiguation" not in (p.get("pageprops") or {})]
+    text = _search_text(pages)
     if not text:
+        if failed:     # 聞けなかっただけなのに「載っていない」と言わない
+            return "error: いま調べる先が応答しません"
         return "見つかりませんでした（「%s」は Wikipedia に載っていません）" % q
-    _search_cache[q] = (now, text)
-    _trim(_search_cache)
+    if not failed:
+        _search_cache[q] = (now, text)
+        _trim(_search_cache)
     return text
 
 
