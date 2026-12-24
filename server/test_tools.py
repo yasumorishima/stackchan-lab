@@ -526,6 +526,24 @@ async def main():
         ok = ok and good
         print("%-4s _train_line(平常/キー無し): %s" % ("OK" if good else "NG", line))
 
+        # 取れていない会社を「通常通り」と言わない（本番 2026-12-24 の京急）
+        AS = [{"odpt:railway": "odpt.Railway:Toei.Asakusa",
+               "odpt:trainInformationStatus": {"ja": "一部見合わせ"}},
+              {"odpt:railway": "odpt.Railway:Toei.Mita"}]
+        for items, keyed, said, want, never in (
+                (AS, False, "京急動いてる？", "京急の運行情報は調べられない", "京急に大きな"),
+                (AS, False, "京急動いてる？", "都営浅草線は一部見合わせ", ""),
+                (AS, False, "小田急は？", "小田急の運行情報は調べられない", ""),
+                (AS, False, "電車遅れてる？", "都営浅草線は一部見合わせ", "調べられない"),
+                (AS, False, "都営は？", "都営浅草線は一部見合わせ", "大きな遅れの情報"),
+                (TR, True, "京急動いてる？", "京急本線は遅延", "横浜線"),
+                (AS + [{"odpt:railway": "odpt.Railway:Keikyu.Main"}], True,
+                 "京急は？", "京急に大きな遅れの情報は出ていません", "調べられない")):
+            line = server_tools._train_answer(items, keyed, said)
+            good = want in line and (not never or never not in line)
+            ok = ok and good
+            print("%-4s 電車 %s -> %s" % ("OK" if good else "NG", said, line))
+
         TR2 = [{"odpt:railway": "odpt.Railway:TokyoMetro.Ginza",
                 "odpt:trainInformationStatus": {"ja": "遅延"}},
                {"odpt:railway": "odpt.Railway:YokohamaMunicipal.Blue",

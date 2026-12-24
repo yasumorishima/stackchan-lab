@@ -1647,7 +1647,8 @@ VERBATIM_TOOLS = {"get_cheer_song"}
 # 結果をモデルに書き直させず、そのまま読んで答えにする道具。
 # ニュースの見出しを言い換えさせると中身を作った（実機 2026-11-28 09:40
 # 「ICC（国際刑事警察）」＝正しくは国際刑事裁判所）。もう一度聞く往復も省ける
-READ_AS_IS_TOOLS = {"get_news"}
+# 電車も同じ。都営しか取れていないのに「京急は通常通り」と言った（本番 2026-12-24）
+READ_AS_IS_TOOLS = {"get_news", "get_train"}
 
 
 def shorten_reply(text: str, verbatim: bool = False) -> str:
@@ -1697,14 +1698,17 @@ async def respond(session, history, tools=None, call_tool=None, feed=None):
     lyrics = None        # 歌詞の道具が返した本文（読むべきもの）
     sang = False         # 歌を用意できた。この後の本文は読まない
     wiki = ""            # Wikipedia で調べられたら、答えの前に一言そえる
-    for _ in range(MAX_TOOL_ROUNDS):
+    for turn in range(MAX_TOOL_ROUNDS):
         # feed があれば流しながら受け取る（1 文できた時点で読み上げが始まる）。
         # 歌詞を受け取った後の番は流さない＝読む前に歌詞が入っているか確かめる
         # 歌を用意できた後の番も流さない。本文が「牧牧が　Okay!」のような崩れた
         # 文になることがあり、それが歌の前に読まれた（実機 2026-11-01 20:10）。
         # 歌の前の一言は呼び出し側が「◯◯の応援歌を歌うね。」に決めて言う
         stream = feed is not None and lyrics is None and not sang
-        msg = await sakura_chat(session, msgs, tools,
+        # 最後の番は道具を渡さず、手元の結果で答えさせる。同じ道具を 3 回呼んで、結果が
+        # あるのに「うまく答えられませんでした」で終わった（本番 2026-12-24）
+        last = turn == MAX_TOOL_ROUNDS - 1 and turn > 0
+        msg = await sakura_chat(session, msgs, None if last else tools,
                                 on_delta=feed.add if stream else None)
         calls = msg.get("tool_calls") or []
         if not calls or call_tool is None:
