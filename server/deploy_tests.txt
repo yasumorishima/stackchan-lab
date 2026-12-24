@@ -8,3 +8,4 @@ test_sing_e2e.py
 test_filler.py
 test_call_name.py
 test_stream.py
+test_muse_link.py

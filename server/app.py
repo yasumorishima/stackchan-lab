@@ -31,6 +31,7 @@ from aiohttp import web
 import call_name
 import local_stt
 import mcp_client
+import muse_link
 import opus_codec
 import server_tools
 import sing_vv
@@ -1647,7 +1648,8 @@ VERBATIM_TOOLS = {"get_cheer_song"}
 # 結果をモデルに書き直させず、そのまま読んで答えにする道具。
 # ニュースの見出しを言い換えさせると中身を作った（実機 2026-11-28 09:40
 # 「ICC（国際刑事警察）」＝正しくは国際刑事裁判所）。もう一度聞く往復も省ける
-READ_AS_IS_TOOLS = {"get_news"}
+# 電車も同じ。都営しか取れていないのに「京急は通常通り」と言った（本番 2026-12-24）
+READ_AS_IS_TOOLS = {"get_news", "get_train"}
 
 
 def shorten_reply(text: str, verbatim: bool = False) -> str:
@@ -1697,14 +1699,17 @@ async def respond(session, history, tools=None, call_tool=None, feed=None):
     lyrics = None        # 歌詞の道具が返した本文（読むべきもの）
     sang = False         # 歌を用意できた。この後の本文は読まない
     wiki = ""            # Wikipedia で調べられたら、答えの前に一言そえる
-    for _ in range(MAX_TOOL_ROUNDS):
+    for turn in range(MAX_TOOL_ROUNDS):
         # feed があれば流しながら受け取る（1 文できた時点で読み上げが始まる）。
         # 歌詞を受け取った後の番は流さない＝読む前に歌詞が入っているか確かめる
         # 歌を用意できた後の番も流さない。本文が「牧牧が　Okay!」のような崩れた
         # 文になることがあり、それが歌の前に読まれた（実機 2026-11-01 20:10）。
         # 歌の前の一言は呼び出し側が「◯◯の応援歌を歌うね。」に決めて言う
         stream = feed is not None and lyrics is None and not sang
-        msg = await sakura_chat(session, msgs, tools,
+        # 最後の番は道具を渡さず、手元の結果で答えさせる。同じ道具を 3 回呼んで、結果が
+        # あるのに「うまく答えられませんでした」で終わった（本番 2026-12-24）
+        last = turn == MAX_TOOL_ROUNDS - 1 and turn > 0
+        msg = await sakura_chat(session, msgs, None if last else tools,
                                 on_delta=feed.add if stream else None)
         calls = msg.get("tool_calls") or []
         if not calls or call_tool is None:
@@ -1879,6 +1884,7 @@ async def ws_handler(request: web.Request):
     encoder = opus_codec.Encoder(DOWN_RATE, 1, FRAME_MS)
     pcm_chunks = []
     hist_store = request.app["histories"]
+    muse = request.app["muse"]
     now = time.time()
     for stale in [k for k, v in hist_store.items() if now - v[0] > HISTORY_TTL]:
         hist_store.pop(stale, None)      # 期限切れを残さない
@@ -1915,6 +1921,8 @@ async def ws_handler(request: web.Request):
             "audio_params": {"sample_rate": DOWN_RATE,
                              "frame_duration": FRAME_MS},
         })
+        if muse_link.enabled():
+            state["muse_task"] = asyncio.create_task(muse_voice())
         if not features_mcp:
             return
         mcp = mcp_client.McpSession(send_json)
@@ -2198,6 +2206,159 @@ async def ws_handler(request: web.Request):
             return "error: 本体のツールが使えません"
         return await mcp.call(name, args)
 
+    async def say_plain(text):
+        """LLM を通さない、決まった一言。"""
+        log.info("ミューズの窓口: %s", text)
+        await send_json({"type": "llm", "emotion": "happy", "text": "😀"})
+        await speak(fix_reading(text))
+        state["last_spoke"] = time.monotonic()
+
+    async def muse_turn(text, loud):
+        """話す相手の切り替えと、ミューズあての発話。ここで片づけたら True。
+
+        「ミューズと話す」から「おわり」までの発話は、ふだんの返事を作らずに
+        そのままミューズへ送る。返事は遅れて届くので muse_voice が読む。"""
+        if not muse.mode_on(device_id):
+            if not muse_link.wants_enter(text):
+                return False
+            if await muse.connected(session):
+                muse.enter(device_id)
+                await say_plain(muse_link.SAY_ENTER)
+                state["call_until"] = time.monotonic() + CALL_WAIT_SEC
+            else:
+                await say_plain(muse_link.SAY_OFFLINE)
+            return True
+        if muse_link.wants_exit(text):
+            muse.leave(device_id)
+            await say_plain(muse_link.SAY_EXIT)
+            return True
+        if loud < QUIET_RATIO:
+            # 小さな音（テレビや周りの声）の聞き取りは、外へ送らない。ふだんの会話は
+            # こちらが話した直後なら小さい声も通すが、ミューズあてでは通さない
+            log.info("小さな音なのでミューズへは送らない（閾値の %.1f 倍）: %r",
+                     loud, text)
+            return True
+        log.info("ミューズへ: %s", text)
+        res = await muse.send(session, device_id, session_id, text)
+        if res == "ok":
+            await say_plain(muse_link.SAY_SENT)
+        elif res == "offline":
+            # つながっていない相手に送り続けない。ふだんの会話へ戻す
+            muse.leave(device_id)
+            await say_plain(muse_link.SAY_OFFLINE)
+        elif res == "busy":
+            await say_plain(muse_link.SAY_BUSY)
+        else:
+            await say_plain(muse_link.SAY_ERROR)
+        return True
+
+    async def speak_muse(text, held):
+        await send_json({"type": "llm", "emotion": "happy", "text": "😀"})
+        await speak((fix_reading(muse_link.SAY_HELD) if held else "") + text)
+        state["last_spoke"] = time.monotonic()
+
+    async def muse_voice():
+        """ミューズから届いた返事を、この本体で読み上げる（接続ごとに 1 本）。
+
+        読み終える前に接続が切れた返事は預かりへ戻し、次につながった時に読む。
+        話しかけられて途中でやめた返事は、渡したものとして戻さない。"""
+        muse.claim(device_id, session_id)
+        # つながった時の「はい！」と重ならないよう、少し置いてから読み始める
+        await asyncio.sleep(CONNECT_ACK_SEC + 0.8)
+        while True:
+            item = await muse.take(device_id)
+            done, job = False, None
+            try:
+                if not muse.is_reader(device_id, session_id):
+                    # 同じ本体が新しくつなぎ直している。読むのは新しい接続
+                    return
+                # こちらが答えている途中・話しかけられている途中には割り込まない
+                talk_since = None
+                while True:
+                    cur, nudge = state["task"], state.get("nudge_task")
+                    hail = state.get("greet_task")
+                    busy = ((cur is not None and not cur.done())
+                            or (nudge is not None and not nudge.done())
+                            or (hail is not None and not hail.done()))
+                    if state["auto"]:
+                        talking = (state["listening"] and state["speech_ms"] > 0
+                                   and state["silence_ms"] < VAD_SILENCE_MS)
+                    else:
+                        # 押して話す方式には声の切れ目の判定が無い。聞いている間は
+                        # 話している途中とみなす（待つ上限は同じ TALK_WAIT）
+                        talking = state["listening"]
+                    if talking:
+                        talk_since = talk_since or time.monotonic()
+                        talking = (time.monotonic() - talk_since
+                                   < muse_link.TALK_WAIT)
+                    else:
+                        talk_since = None
+                    # 前の読み上げの直後は、本体の「聞き始め」の合図が遅れて届く。
+                    # それが読み上げの途中に重なると自分の声を拾うので、少し置く
+                    settling = (time.monotonic() - state["last_spoke"]
+                                < muse_link.SETTLE_SEC)
+                    if not busy and not talking and not settling:
+                        break
+                    await asyncio.sleep(0.1)
+                text = clean_reply(item["text"])
+                if not text or not SPEAKABLE_RE.search(text):
+                    log.info("ミューズの返事に読める文字が無い: %r",
+                             item["text"][:40])
+                    text = fix_reading(muse_link.SAY_UNREADABLE)
+                # 読む前に聞くのをやめる（自分の声を拾って往復しないため）
+                state["listening"] = False
+                state["no_greet"] = True
+                pcm_chunks.clear()
+                state["stream"] = None
+                held = item["conn"] != session_id or item.get("again", False)
+                log.info("ミューズの返事を読む（%s%d 字）",
+                         "預かっていた分・" if held else "", len(text))
+                rx0 = state.get("rx", 0)
+                job = asyncio.create_task(speak_muse(text, held))
+                state["task"] = job
+                if state["auto"]:
+                    job.add_done_callback(rearm_listening)
+                await asyncio.wait({job})
+                # 返事を聞いてすぐ話し返す時は、名前を呼ばなくてよい
+                state["call_until"] = time.monotonic() + CALL_WAIT_SEC
+                if not job.cancelled() and job.exception() is not None:
+                    err = job.exception()
+                    if ws.closed or isinstance(err, ConnectionError):
+                        # 送っている途中で切れた。この接続ではもう読めない
+                        log.info("ミューズの返事を読み終える前に切れた: %s",
+                                 type(err).__name__)
+                        return
+                    # 切れたのではない失敗。同じ返事で何度もつまずかないよう手放す
+                    log.error("ミューズの返事を読めなかった: %r", err)
+                    done = True
+                    continue
+                if not job.cancelled():
+                    # 本体は読み上げが終わると聞き始めの合図を送ってくる（本番の実測で
+                    # 424 回中 424 回が 2.5 秒以内）。何も来なければ、電源が落ちたまま
+                    # 残っている接続へ読んだだけなので、届いていないものとして戻す
+                    end = time.monotonic() + muse_link.ACK_WAIT
+                    while state.get("rx", 0) == rx0 and time.monotonic() < end:
+                        await asyncio.sleep(0.1)
+                    if state.get("rx", 0) == rx0:
+                        log.info("読んだあと本体から何も来ないので、返事を預かりへ戻す")
+                        item["again"] = True
+                        muse.push(device_id, item, front=True)
+                        done = True
+                        while state.get("rx", 0) == rx0:
+                            await asyncio.sleep(0.5)
+                        continue
+                done = True      # 読み終えた
+            finally:
+                if (not done and job is not None and job.done()
+                        and not job.cancelled()):
+                    # 読み終えたのと同時に接続が閉じた。届いていれば二度読まない
+                    if job.exception() is None and state.get("rx", 0) != rx0:
+                        done = True
+                if not done:
+                    if job is not None and not job.done():
+                        job.cancel()
+                    muse.push(device_id, item, front=True)
+
     async def handle_utterance(pcm, stream):
         loud = state.get("utt_loud", 99.0)
         if len(pcm) < UP_RATE * 2 * 0.3:
@@ -2224,7 +2385,10 @@ async def ws_handler(request: web.Request):
             if NAME_REQUIRED:
                 called, rest = call_name.split_call(text)
                 waiting = state.get("utt_start", 0.0) <= state["call_until"]
-                if not called and not waiting:
+                # ミューズとの話をやめる「おわり」は、名前が無くても受ける
+                bye = (muse_link.enabled() and muse.mode_on(device_id)
+                       and muse_link.wants_exit(text))
+                if not called and not waiting and not bye:
                     log.info("名前を呼ばれていないので答えない: %r", text)
                     return
                 if called and (not rest or _is_filler(rest)
@@ -2240,7 +2404,8 @@ async def ws_handler(request: web.Request):
                     text = rest
                     # 用件が 2 字（「天気」）でも、呼ばれているので答える
                     loud = max(loud, QUIET_RATIO)
-                elif not worth_answering(text, age, streak, False, loud):
+                elif not bye and not worth_answering(text, age, streak,
+                                                     False, loud):
                     log.info("用件を待っている間の物音には答えない: %r", text)
                     return
                 state["call_until"] = 0.0
@@ -2249,6 +2414,8 @@ async def ws_handler(request: web.Request):
                          "声の大きさ 閾値の %.1f 倍）: %r", age, loud, text)
                 return
             await send_json({"type": "stt", "text": text})
+            if muse_link.enabled() and await muse_turn(text, loud):
+                return
             state["history"] = trim_history(state["history"] + [stamped_user(text)])
             mcp = state["mcp"]
             task = state["mcp_task"]
@@ -2440,7 +2607,7 @@ async def ws_handler(request: web.Request):
         try:
             await asyncio.sleep(CONNECT_ACK_SEC)
             if (ws.closed or not state["listening"] or state["speech_ms"] > 0.0
-                    or state.get("heard_any")):
+                    or state.get("heard_any") or state.get("no_greet")):
                 return
             log.info("つながったので「%s」と言う", CALL_ACK)
             state["listening"] = False      # 自分の声を拾わない
@@ -2529,6 +2696,8 @@ async def ws_handler(request: web.Request):
     # 打ち切りは必ず通す（漏らすとネイティブ側が残る）
     try:
         async for msg in ws:
+            # 本体から何か届いた回数（ミューズの返事が届いたかの印に使う）
+            state["rx"] = state.get("rx", 0) + 1
             if msg.type == aiohttp.WSMsgType.BINARY:
                 # 本体が音を送っているかは切り分けの一次情報。届いた事実を
                 # 1 回だけ残す（毎フレーム出すとログが埋まる）
@@ -2617,7 +2786,8 @@ async def ws_handler(request: web.Request):
         for t in (state["task"], state["mcp_task"], state["hello_task"]):
             if t is not None and not t.done():
                 t.cancel()
-        for t in (state.get("nudge_task"), state.get("greet_task")):
+        for t in (state.get("nudge_task"), state.get("greet_task"),
+                  state.get("muse_task")):
             if t is not None and not t.done():
                 t.cancel()
         frames = state.get("audio_frames", 0)
@@ -2664,6 +2834,10 @@ async def on_startup(app):
     app["http"] = aiohttp.ClientSession()
     app["sockets"] = weakref.WeakSet()
     app["histories"] = {}      # device_id -> (最終更新, messages)
+    app["muse"] = muse_link.Link()
+    if muse_link.enabled():
+        # ミューズの返事を取りに行く係（MUSE_BRIDGE_URL が空なら動かさない）
+        app["muse_pump"] = asyncio.create_task(app["muse"].pump(app["http"]))
     if STT_BACKEND in LOCAL_STT:
         # 初回発話でモデル読み込みを待たせない
         await asyncio.to_thread(local_stt.warmup, STT_BACKEND)
@@ -2717,15 +2891,13 @@ async def on_shutdown(app):
 
 
 async def on_cleanup(app):
-    for k in ("stt_warm", "fuel_warm", "yomi_warm"):
+    for k in ("stt_warm", "fuel_warm", "yomi_warm", "muse_pump"):
         if app.get(k):
             app[k].cancel()
     await app["http"].close()
 
 
-def main():
-    logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s %(levelname)s %(message)s")
+def make_app():
     app = web.Application()
     app.router.add_route("*", "/xiaozhi/ota/", ota_handler)
     app.router.add_route("*", "/xiaozhi/ota", ota_handler)
@@ -2734,6 +2906,13 @@ def main():
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
     app.on_cleanup.append(on_cleanup)
+    return app
+
+
+def main():
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    app = make_app()
     log.info("listening on 0.0.0.0:%d  ota=http://%s:%d/xiaozhi/ota/  ws=ws://%s:%d/ws",
              PORT, PUBLIC_HOST, PORT, PUBLIC_HOST, PORT)
     log.info("backends: stt=%s llm=%s tts=%s", STT_BACKEND, LLM_BACKEND, TTS_BACKEND)

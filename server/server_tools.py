@@ -1506,7 +1506,7 @@ TRAIN_CACHE_TTL = float(os.environ.get("TRAIN_CACHE_TTL", "180"))
 TRAIN_STALE_MAX = float(os.environ.get("TRAIN_STALE_MAX", "3600"))
 TRAIN_MAX_LINES = int(os.environ.get("TRAIN_MAX_LINES", "3"))
 
-_train_cache = []   # [(取得時刻 monotonic, line)] を 1 件だけ
+_train_cache = []   # [(取得時刻 monotonic, (路線ごとの情報, 鍵つきか))] を 1 件だけ
 
 # 横浜まわりで名前が出うる路線だけ読み方を持つ。未知の路線は英語 ID の
 # 末尾をそのまま読ませず「一部の路線」に丸める。
@@ -1581,12 +1581,16 @@ def _train_rank(rid) -> int:
     return _TRAIN_OPS.index(op) if op in _TRAIN_OPS else len(_TRAIN_OPS)
 
 
+def _train_status(e) -> str:
+    st = (e.get("odpt:trainInformationStatus") or {})
+    return (st.get("ja") if isinstance(st, dict) else st) or ""
+
+
 def _train_line(items, keyed: bool) -> str:
     scope = "東京・神奈川の主な路線" if keyed else "都営地下鉄"
     bad = []
     for e in items:
-        st = (e.get("odpt:trainInformationStatus") or {})
-        st = st.get("ja") if isinstance(st, dict) else st
+        st = _train_status(e)
         if not st:
             continue
         name = _train_line_name(e.get("odpt:railway"))
@@ -1613,7 +1617,54 @@ def _train_line(items, keyed: bool) -> str:
     return head
 
 
+# 聞かれた会社。左は言い方、右は (読み方, ODPT の事業者)。事業者が空の会社は調べられない
+_TRAIN_ASKED = [
+    (r"京急|京浜急行", "京急", "Keikyu"),
+    (r"都営|浅草線|三田線|新宿線|大江戸線|荒川線|舎人", "都営地下鉄", "Toei"),
+    (r"市営地下鉄|ブルーライン|グリーンライン", "横浜市営地下鉄", "YokohamaMunicipal"),
+    (r"東急|東横線|目黒線|田園都市線|大井町線|池上線|多摩川線", "東急", "Tokyu"),
+    (r"相鉄|相模鉄道", "相鉄", "Sotetsu"),
+    (r"メトロ|銀座線|丸ノ内線|日比谷線|東西線|千代田線|有楽町線|半蔵門線|南北線|副都心線",
+     "東京メトロ", "TokyoMetro"),
+    (r"新幹線", "新幹線", ""), (r"小田急", "小田急", ""), (r"京王|井の頭線", "京王", ""),
+    (r"京成", "京成", ""), (r"西武", "西武", ""), (r"東武", "東武", ""),
+    (r"江ノ電", "江ノ電", ""), (r"みなとみらい", "みなとみらい線", ""),
+    (r"(?i:JR)|ジェイアール|東海道線|京浜東北|根岸線|横須賀線|湘南新宿|上野東京|横浜線|南武線|"
+     r"鶴見線|相模線|山手線|中央線|総武線|埼京線|京葉線|武蔵野線|常磐線", "JR", "JR-East"),
+]
+
+
+def _train_asked(text):
+    """発話から (会社の読み方, 事業者)。会社を言っていなければ None。"""
+    for pat, name, op in _TRAIN_ASKED:
+        if re.search(pat, text or ""):
+            return name, op
+    return None
+
+
+def _train_answer(items, keyed, text) -> str:
+    """聞かれた会社について分かることを先に言い、続けて全体を言う。
+
+    調べられない会社を「通常通り」と答えていた（本番 2026-12-24。取れていたのは
+    都営だけなのに、京急は動いていると言った）。取れていなければ、そう言う。"""
+    line = _train_line(items, keyed)
+    asked = _train_asked(text)
+    if not asked:
+        return line
+    name, op = asked
+    mine = [e for e in items if op and str(e.get("odpt:railway") or "").replace(
+        "odpt.Railway:", "").split(".")[0] == op]
+    if not mine:
+        return ("%sの運行情報は調べられないので、動いているか分かりません。"
+                "公式の案内を見てください。" % name) + line
+    if not any(_train_status(e) for e in mine):
+        return "%sに大きな遅れの情報は出ていません。" % name + (
+            "" if "大きな遅れは出ていません" in line else line)
+    return _train_line(mine, keyed)
+
+
 async def _train_fetch(session):
+    """(路線ごとの情報, 鍵つきで取れたか) を返す。"""
     tmo = aiohttp.ClientTimeout(total=10)
     if ODPT_TOKEN:
         ops = ",".join("odpt.Operator:" + o.strip()
@@ -1625,7 +1676,7 @@ async def _train_fetch(session):
             async with session.get(url, timeout=tmo) as r:
                 items = json.loads(await r.read())
             if isinstance(items, list) and items:
-                return _train_line(items, True)
+                return items, True
             log.warning("odpt keyed returned nothing; falling back to public")
         except Exception as e:
             # 鍵切れ等でキー付きが死んでも、都営だけは公開分で答える
@@ -1633,28 +1684,28 @@ async def _train_fetch(session):
                         _hide_token(str(e))[:120])
     async with session.get(ODPT_PUBLIC_URL, timeout=tmo) as r:
         items = json.loads(await r.read())
-    return _train_line(items, False)
+    return items, False
 
 
 async def get_train(session, args, ctx=None) -> str:
     now = time.monotonic()
     if _train_cache and now - _train_cache[0][0] < TRAIN_CACHE_TTL:
-        ts, line = _train_cache[0]
+        ts, got = _train_cache[0]
     else:
         try:
-            line = await _train_fetch(session)
+            got = await _train_fetch(session)
             ts = now
-            _train_cache[:] = [(ts, line)]
+            _train_cache[:] = [(ts, got)]
         except Exception as e:
             log.warning("train unavailable: %s: %s", type(e).__name__,
                         _hide_token(str(e))[:120])
             if _train_cache and now - _train_cache[0][0] < TRAIN_STALE_MAX:
-                ts, line = _train_cache[0]
+                ts, got = _train_cache[0]
             else:
                 return "error: いま運行情報を取れませんでした（取得先が応答しません）"
     age = now - ts
-    stale = " ※%d分前の情報" % int(age / 60) if age > 600 else ""
-    return line + stale
+    stale = "%d分前の情報です。" % int(age / 60) if age > 600 else ""
+    return _train_answer(got[0], got[1], (ctx or {}).get("utterance")) + stale
 
 
 # ---- 燃油サーチャージ（ANA 公式ページ） --------------------------------------
