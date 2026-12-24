@@ -29,10 +29,6 @@
 - 機器の ID（MAC・Client-Id）
 - 鍵やトークンの置き場と渡し方
 
-試験に実機の MAC と Client-Id が残っています（`server/test_broken_mcp.py`・`test_hello_grace.py`・`test_firmware_handshake.py`）。
-次に `server/` を変える PR で、ほかの試験と同じ `aa:bb:cc:dd:ee:NN` の形の架空の値へ替えます。
-`server/` を変えると本番が入れ替わって本体の接続が切れるので、これだけの PR は出しません。
-
 ## LLM（決定済み・調べ直さない）
 - **無償枠で動かすのが絶対**（user 2026-11-05）。有料になるモデル・API には試験でも投げない
 - **さくらの gpt-oss-120b のまま**（user 決定 2026-11-05）。さくらで無償枠（月 3,000 回）があるのはこれだけ。

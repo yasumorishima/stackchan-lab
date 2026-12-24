@@ -8,6 +8,7 @@ import io as _io
 import json
 import math
 import os
+import re
 import struct
 import sys
 import urllib.parse
@@ -141,7 +142,7 @@ async def main():
         print("OTA status:", r.status)
         print("OTA body  :", json.dumps(ota, ensure_ascii=False))
         assert ota["firmware"]["version"] == "1.4.4", "現在版と同じ version を返すこと"
-        ws_url = ota["websocket"]["url"].replace("192.168.10.111", "127.0.0.1")
+        ws_url = re.sub(r"//[^:/]+", "//127.0.0.1", ota["websocket"]["url"], count=1)
         token = ota["websocket"]["token"]
 
         # 2. WebSocket

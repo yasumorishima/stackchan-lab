@@ -302,7 +302,7 @@ TEST_TEXT="今日の天気を教えて。" ./.venv/bin/python test_client.py
 SAKURA_BASE=http://127.0.0.1:8100 SAKURA_TOKEN=dummy LLM_BACKEND=sakura ./.venv/bin/python app.py
 ```
 
-`HOST` / `PORT` を変えれば試験の宛先を変えられます（既定は RPi5 の `192.168.10.111` か `127.0.0.1`）。
+`HOST` / `PORT` を変えれば試験の宛先を変えられます（既定は `127.0.0.1`＝サーバーと同じ機械で走らせる）。
 `/home/yasu/stackchan-server` 決め打ちだった所は、そのファイル自身の場所を使うように直してあります。
 
 ### クラウド（Claude Code on the web）で回す（2026-10-31）
