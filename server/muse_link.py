@@ -45,12 +45,14 @@ SAY_SENT = "ミューズに伝えたよ。"
 SAY_BUSY = "ミューズの返事がたまっているから、少し待ってね。"
 SAY_ERROR = "うまく伝えられなかったよ。もう一度言ってみて。"
 SAY_EXIT = "ミューズとの話をおわるね。"
-SAY_HELD = "ミューズから返事が来ていたよ。"
+SAY_HELD = "ミューズです。"
 SAY_UNREADABLE = "ミューズの返事を読めなかったよ。"
 # 黙っていなくても、「ミューズと話す」からこの秒数でふだんの会話へ戻す
 MODE_MAX = float(os.environ.get("MUSE_MODE_MAX", "3600"))
 # 前の読み上げが終わってから、ミューズの返事を読み始めるまでに置く秒数
 SETTLE_SEC = float(os.environ.get("MUSE_SETTLE_SEC", "1.5"))
+# 試験でつなぐ時の本体の番号の頭。あて先の分からない返事を、試験の接続あてにしない
+TEST_DEVICE = "aa:bb:cc:dd:ee:"
 # 1 台ぶんの預かりの上限
 MAX_HELD = 20
 
@@ -88,6 +90,10 @@ def wants_enter(text: str) -> bool:
 def wants_exit(text: str) -> bool:
     """「おわり」だけを言ったか。文の中に「終わり」が出てくるだけなら違う。"""
     return bool(_EXIT.search(_norm(text)))
+
+
+def is_test(device) -> bool:
+    return str(device).lower().startswith(TEST_DEVICE)
 
 
 class Link:
@@ -250,8 +256,9 @@ class Link:
             self.bell.setdefault(device, asyncio.Event()).set()
 
     def _pop(self, device):
-        """読む返事を 1 つ取り出す。送り主が分からない返事（None）も引き取る。"""
-        for key in (device, None):
+        """読む返事を 1 つ取り出す。送り主が分からない返事（None）も引き取る
+        （試験の接続は引き取らず、本体のために残す）。"""
+        for key in (device,) if is_test(device) else (device, None):
             box = self.held.get(key)
             while box:
                 item = box.popleft()
@@ -264,7 +271,8 @@ class Link:
 
     async def take(self, device):
         """この本体あての返事を 1 つ受け取る（無ければ届くまで待つ）。"""
-        self.last_device = device
+        if not is_test(device):
+            self.last_device = device
         bell = self.bell.setdefault(device, asyncio.Event())
         while True:
             item = self._pop(device)

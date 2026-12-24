@@ -241,6 +241,32 @@ async def main():
         item = {"text": "（起きなかった）"}
     check("待っている最中にあて先なしで届いても起きる", item["text"] == "あて先なしで後から届いた返事", item)
 
+    # 本体が待っている間に試験の接続が来ても、あて先の分からない返事は本体へ
+    link4 = muse_link.Link("http://127.0.0.1:9")
+    real = asyncio.create_task(link4.take("dev"))
+    await asyncio.sleep(0.05)
+    fake = asyncio.create_task(link4.take("AA:BB:CC:DD:EE:02"))
+    await asyncio.sleep(0.05)
+    link4.deliver({"id": "say-1", "text": "ミューズから直接の文", "age": 0})
+    done, _ = await asyncio.wait({real, fake}, timeout=2, return_when=asyncio.FIRST_COMPLETED)
+    check("試験の接続が後から来ても、本体へ届く", done == {real}, repr(done))
+    for t in (real, fake):
+        t.cancel()
+
+    # 本体がまだ一度もつながっていない時に試験の接続が待っていても、引き取らずに残す
+    link5 = muse_link.Link("http://127.0.0.1:9")
+    fake = asyncio.create_task(link5.take("aa:bb:cc:dd:ee:02"))
+    await asyncio.sleep(0.05)
+    link5.deliver({"id": "say-2", "text": "本体が来る前の文", "age": 0})
+    await asyncio.sleep(0.1)
+    check("本体がまだ来ていなくても、試験の接続は引き取らない", not fake.done())
+    fake.cancel()
+    try:
+        item = await asyncio.wait_for(link5.take("dev"), 1)
+    except asyncio.TimeoutError:
+        item = {"text": "（届かなかった）"}
+    check("後から来た本体が受け取る", item["text"] == "本体が来る前の文", repr(item))
+
     # --- 話す相手の期限 ---
     link2 = muse_link.Link("http://127.0.0.1:9")
     check("はじめはふだんの会話", not link2.mode_on("dev"))

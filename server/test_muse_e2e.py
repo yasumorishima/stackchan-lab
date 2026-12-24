@@ -257,7 +257,7 @@ async def main():
         await dev.connect()
         check("つなぎ直したら預かった返事を読む", await dev.wait_said("預かってもらった返事", 25), dev.said)
         await dev.quiet()
-        check("預かった返事には前置きを付ける", "ミューズから返事" in text_of(dev.said), dev.said)
+        check("預かった返事には前置きを付ける", muse_link.SAY_HELD[:6] in text_of(dev.said), dev.said)
         # 声かけの文は server.conf で替えられるので、決め打ちにしない
         check("起こしの声かけの後に読む", not greet or dev.said[:1] == [greet], dev.said)
         check("預かった返事は 1 回だけ読む",
@@ -308,7 +308,7 @@ async def main():
         await dev.quiet()
         await asyncio.sleep(2.5)
         check("読み直しには前置きを付け、今度は届いたことにする",
-              "ミューズから返事" in text_of(dev.said, m)
+              muse_link.SAY_HELD[:6] in text_of(dev.said, m)
               and sum("届かなかったはず" in x for x in dev.said[m:]) == 1
               and not link.held.get(DEVICE_ID), (dev.said[m:], link.held))
 
