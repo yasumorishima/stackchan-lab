@@ -195,6 +195,10 @@ NAME_REQUIRED = os.environ.get("NAME_REQUIRED", "1") not in ("0", "false", "no")
 CALL_ACK = os.environ.get("CALL_ACK", "はい！")
 # 「はい！」のあと（と、つながった直後）に、名前なしの用件を受け付ける秒数
 CALL_WAIT_SEC = float(os.environ.get("CALL_WAIT_SEC", "10"))
+# つながって（＝起こされて）この秒数だけ声が来なければ「はい！」と言う。黙っていると
+# 起きたか分からず、もう一度顔をタップして切ってしまう（つながって 2〜4 秒で
+# 本体から切れるのが 12-14 と 12-24 に 2 回ずつ続いた）。0 で言わない
+CONNECT_ACK_SEC = float(os.environ.get("CONNECT_ACK_SEC", "0.7"))
 # 「スタック」だけの短い呼びかけは 0.3 秒に届かず、15 秒ためて捨てていた
 # （11〜12 月の本番で 0.06〜0.24 秒の声が 93 回）。名前で選ぶので短い声も聞いてよい
 if NAME_REQUIRED:
@@ -2431,6 +2435,26 @@ async def ws_handler(request: web.Request):
             await send_json({"type": "tts", "state": "stop"})
             await send_json({"type": "stt", "text": "エラー: %s" % e})
 
+    async def greet():
+        """起こされたらすぐ「はい！」と返す。もう話し始めていたら言わずに聞く。"""
+        try:
+            await asyncio.sleep(CONNECT_ACK_SEC)
+            if (ws.closed or not state["listening"] or state["speech_ms"] > 0.0
+                    or state.get("heard_any")):
+                return
+            log.info("つながったので「%s」と言う", CALL_ACK)
+            state["listening"] = False      # 自分の声を拾わない
+            pcm_chunks.clear()
+            await speak(CALL_ACK)
+            state["last_spoke"] = time.monotonic()
+            state["call_until"] = time.monotonic() + CALL_WAIT_SEC
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("つながった時の一言に失敗")
+        if not state["listening"] and not ws.closed:
+            start_listening(True)
+
     def start_listening(auto: bool):
         if state.get("drop_frames"):
             # 局面ごとに分けて数える。読み上げ送出中にも届いているなら
@@ -2560,6 +2584,9 @@ async def ws_handler(request: web.Request):
                     ls = data.get("state")
                     if ls in ("start", "detect"):
                         start_listening(data.get("mode") == "auto")
+                        if (NAME_REQUIRED and CONNECT_ACK_SEC > 0
+                                and state["auto"] and not state.get("greet_task")):
+                            state["greet_task"] = asyncio.create_task(greet())
                     elif ls == "stop":
                         finish_listening()
                 elif mtype == "abort":
@@ -2590,14 +2617,15 @@ async def ws_handler(request: web.Request):
         for t in (state["task"], state["mcp_task"], state["hello_task"]):
             if t is not None and not t.done():
                 t.cancel()
-        t = state.get("nudge_task")
-        if t is not None and not t.done():
-            t.cancel()
+        for t in (state.get("nudge_task"), state.get("greet_task")):
+            if t is not None and not t.done():
+                t.cancel()
         frames = state.get("audio_frames", 0)
         log.info("WS closed device=%s session=%s (hello_done=%s・"
-                 "届いた音声 %d フレーム%s)",
+                 "届いた音声 %d フレーム%s・切断コード %s)",
                  device_id, session_id, state["hello_done"], frames,
-                 "＝本体が音を送っていない" if frames == 0 else "")
+                 "＝本体が音を送っていない" if frames == 0 else "",
+                 ws.close_code)
     return ws
 
 
