@@ -13,6 +13,7 @@ import asyncio
 import io
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -94,7 +95,7 @@ async def main() -> int:
         async with s.post(OTA, json=payload,
                           headers={"Device-Id": DEVICE_ID}) as r:
             ota = await r.json()
-        ws_url = ota["websocket"]["url"].replace("192.168.10.111", "127.0.0.1")
+        ws_url = re.sub(r"//[^:/]+", "//127.0.0.1", ota["websocket"]["url"], count=1)
         headers = {"Authorization": "Bearer " + ota["websocket"]["token"],
                    "Protocol-Version": "1", "Device-Id": DEVICE_ID,
                    "Client-Id": "filler-probe"}

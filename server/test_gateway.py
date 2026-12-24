@@ -15,19 +15,19 @@ import app
 
 HEAD = ("Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask"
         "\t\tMTU\tWindow\tIRTT\n")
-# 実機（Raspberry Pi 5 / wlan0）で観測した既定経路。GW は little endian の hex
-REAL = "wlan0\t00000000\t010AA8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n"
+# 実機（Raspberry Pi 5 / wlan0）の既定経路と同じ形。GW は見本用の 192.0.2.1 で、little endian の hex
+REAL = "wlan0\t00000000\t010200C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n"
 # point-to-point（ppp0 等）はゲートウェイを持たないので GW が 0 になる
 PPP = "ppp0\t00000000\t00000000\t0001\t0\t0\t0\t00000000\t0\t0\t0\n"
 # VPN の redirect-gateway が張る 0.0.0.0/1。宛先だけ見ると既定経路と紛らわしい
 VPN_HALF = "tun0\t00000000\t0100000A\t0003\t0\t0\t50\t00000080\t0\t0\t0\n"
-SHORT = "bad\t00000000\t010AA8C0\n"
+SHORT = "bad\t00000000\t010200C0\n"
 
 CASES = [
-    ("実機どおりの既定経路", HEAD + REAL, "192.168.10.1"),
+    ("実機どおりの既定経路", HEAD + REAL, "192.0.2.1"),
     ("p2p だけ（ゲートウェイ無し）", HEAD + PPP, ""),
-    ("VPN の 0.0.0.0/1 が先にある", HEAD + VPN_HALF + REAL, "192.168.10.1"),
-    ("列の足りない行が先にある", HEAD + SHORT + REAL, "192.168.10.1"),
+    ("VPN の 0.0.0.0/1 が先にある", HEAD + VPN_HALF + REAL, "192.0.2.1"),
+    ("列の足りない行が先にある", HEAD + SHORT + REAL, "192.0.2.1"),
     ("経路表が空", HEAD, ""),
 ]
 
