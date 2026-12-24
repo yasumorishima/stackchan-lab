@@ -125,6 +125,9 @@ async def live():
                     await ws.send_str(listen)
                 return first
 
+            got = await ask("", 5)
+            check("つながったら、すぐ「%s」と言う" % app.CALL_ACK,
+                  bool(got) and got[0].startswith(app.CALL_ACK[:2]), got)
             await asyncio.sleep(app.CALL_WAIT_SEC + 1)  # つながった直後の受付を過ぎる
             got = await ask("今日の天気を教えて", 5)
             check("名前を呼んでいない会話には答えない", got is None, got)
