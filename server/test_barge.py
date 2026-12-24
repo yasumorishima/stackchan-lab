@@ -35,7 +35,8 @@ LOG = os.environ.get("LOG", os.path.join(os.path.dirname(os.path.abspath(__file_
 # 問いの選び方の失敗**。応援歌の歌詞は VERBATIM_TOOLS でそのまま読ませるので
 # 長さが決まる（実測 11.9 秒）
 ASK = os.environ.get("ASK", "宮﨑の応援歌を教えて")
-BARGE = os.environ.get("BARGE", "ねえ、ちょっと待って")
+# 名前を呼ばれた時だけ答えるので、割り込みも名前から始める
+BARGE = os.environ.get("BARGE", "スタックちゃん、ちょっと待って")
 ABORT_LINE = "読み上げ中に話しかけられたので残りをやめる"
 
 

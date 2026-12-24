@@ -28,6 +28,7 @@ import wave
 import aiohttp
 from aiohttp import web
 
+import call_name
 import local_stt
 import mcp_client
 import opus_codec
@@ -185,6 +186,20 @@ _FILLER_PUNCT = re.compile(r"[、。！？!?.,・…〜\s]+")
 # 取りこぼすより拾う方を採る方針なので「スタッフ」等の巻き込みは許容する
 WAKE_WORDS = ("スタック", "すたっく", "スタッグ", "すたっぐ", "スダック",
               "ステック", "スタッ", "すたっ", "スタッくん", "スタックン")
+
+
+# 名前を呼ばれた時だけ答える（user 2026-12-24「どうでもいいとき会話入ってほしく
+# ない」「アレクサみたいに」）。0 で今まで通り何にでも答える
+NAME_REQUIRED = os.environ.get("NAME_REQUIRED", "1") not in ("0", "false", "no")
+# 名前だけ呼ばれたら、すぐこう返して続きを待つ（モデルに聞かない）
+CALL_ACK = os.environ.get("CALL_ACK", "はい！")
+# 「はい！」のあと（と、つながった直後）に、名前なしの用件を受け付ける秒数
+CALL_WAIT_SEC = float(os.environ.get("CALL_WAIT_SEC", "10"))
+# 「スタック」だけの短い呼びかけは 0.3 秒に届かず、15 秒ためて捨てていた
+# （11〜12 月の本番で 0.06〜0.24 秒の声が 93 回）。名前で選ぶので短い声も聞いてよい
+if NAME_REQUIRED:
+    VAD_MIN_SPEECH_MS = min(VAD_MIN_SPEECH_MS, float(
+        os.environ.get("CALL_MIN_SPEECH_MS", "180")))
 
 
 def worth_answering(text: str, last_spoke_age: float,
@@ -1872,7 +1887,10 @@ async def ws_handler(request: web.Request):
              "stream": None, "mcp": None, "mcp_task": None, "task": None,
              "hello_task": None, "auto": False, "last_spoke": 0.0,
              "speech_ms": 0.0, "silence_ms": 0.0, "max_rms": 0.0,
-             "listen_evt": asyncio.Event()}
+             "listen_evt": asyncio.Event(),
+             # この時刻までに話し始めたら、名前なしでも用件として聞く。つながった
+             # 直後は「Hi, StackChan」か顔のタップで起こされたばかりなので聞く
+             "call_until": time.monotonic() + CALL_WAIT_SEC}
 
     async def send_json(obj):
         body = json.dumps(obj, ensure_ascii=False)
@@ -1936,6 +1954,7 @@ async def ws_handler(request: web.Request):
                     log.info("音がほとんど来ないので声をかけて起こす"
                              "（届いた %d フレーム）", got)
                     await speak(WAKE_GREETING)
+                    state["call_until"] = time.monotonic() + CALL_WAIT_SEC
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -2198,7 +2217,30 @@ async def ws_handler(request: web.Request):
             state["filler_streak"] = streak + 1 if _is_filler(text) else 0
             first = not state.get("heard_any")
             state["heard_any"] = True
-            if not worth_answering(text, age, streak, first, loud):
+            if NAME_REQUIRED:
+                called, rest = call_name.split_call(text)
+                waiting = state.get("utt_start", 0.0) <= state["call_until"]
+                if not called and not waiting:
+                    log.info("名前を呼ばれていないので答えない: %r", text)
+                    return
+                if called and (not rest or _is_filler(rest)
+                               or len(_FILLER_PUNCT.sub("", rest)) <= 1):
+                    log.info("名前を呼ばれた: %r", text)
+                    await send_json({"type": "stt", "text": text})
+                    await speak(CALL_ACK)
+                    state["last_spoke"] = time.monotonic()
+                    state["call_until"] = time.monotonic() + CALL_WAIT_SEC
+                    return
+                if called:
+                    log.info("名前を呼ばれた。用件: %r", rest)
+                    text = rest
+                    # 用件が 2 字（「天気」）でも、呼ばれているので答える
+                    loud = max(loud, QUIET_RATIO)
+                elif not worth_answering(text, age, streak, False, loud):
+                    log.info("用件を待っている間の物音には答えない: %r", text)
+                    return
+                state["call_until"] = 0.0
+            elif not worth_answering(text, age, streak, first, loud):
                 log.info("相槌・空認識には返答しない（前回の発話から %.0f 秒・"
                          "声の大きさ 閾値の %.1f 倍）: %r", age, loud, text)
                 return
@@ -2424,6 +2466,8 @@ async def ws_handler(request: web.Request):
 
     def finish_listening():
         state["listening"] = False
+        state["utt_start"] = time.monotonic() - (
+            state["speech_ms"] + state["silence_ms"]) / 1000.0
         state["utt_loud"] = state["max_rms"] / max(vad_threshold(state), 1.0)
         # 閾値を実機の音量に合わせるための材料。推測で決めない
         log.info("この発話の最大音量 rms=%.0f（話し始めの閾値 %.0f / "

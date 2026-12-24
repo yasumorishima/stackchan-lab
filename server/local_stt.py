@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import os
+import tempfile
 import threading
 
 log = logging.getLogger("stackchan.stt")
@@ -167,7 +168,25 @@ SHERPA_SPLIT_GAP = float(os.environ.get("SHERPA_SPLIT_GAP", "1.6"))
 # ⚠️ 「切りすぎたら丸ごと渡す」割合の規則は入れて取り下げた。4.0 秒の間が
 # 空いた別発話まで残してしまい、前の生活音を捨てる狙いを壊した（試験で検出）。
 # 判断は切れ目の長さ一本にする
+# 名前を聞き取りやすくする。greedy だと「はいたくちゃん」「サックちゃん」に崩れて
+# 名前を呼ばれたと分からない（合成音声 43 話者・172 件で名前がそのまま取れたのは
+# 雑音なし 93→122、雑音あり 24→82。1 件 0.03 秒ほど遅くなる。2026-12-24 クラウド実測）
+SHERPA_HOTWORDS = os.environ.get("SHERPA_HOTWORDS", "スタックちゃん,スタック")
+SHERPA_HOTWORDS_SCORE = float(os.environ.get("SHERPA_HOTWORDS_SCORE", "1.5"))
 _sherpa = None
+
+
+def _hotword_args() -> dict:
+    """名前を優先して聞く設定。空なら今まで通り greedy。"""
+    words = [w.strip() for w in SHERPA_HOTWORDS.split(",") if w.strip()]
+    if not words:
+        return {"decoding_method": "greedy_search"}
+    fd, path = tempfile.mkstemp(prefix="stackchan-hotwords-", suffix=".txt")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(words) + "\n")
+    return {"decoding_method": "modified_beam_search", "max_active_paths": 4,
+            "hotwords_file": path, "hotwords_score": SHERPA_HOTWORDS_SCORE,
+            "modeling_unit": "cjkchar"}
 
 
 def _load_sherpa():
@@ -177,7 +196,7 @@ def _load_sherpa():
             import sherpa_onnx
             d = SHERPA_DIR
             log.info("loading sherpa-onnx transducer from %s", d)
-            _sherpa = sherpa_onnx.OfflineRecognizer.from_transducer(
+            common = dict(
                 encoder=os.path.join(d, "encoder-epoch-99-avg-1.int8.onnx"),
                 decoder=os.path.join(d, "decoder-epoch-99-avg-1.int8.onnx"),
                 joiner=os.path.join(d, "joiner-epoch-99-avg-1.int8.onnx"),
@@ -185,8 +204,18 @@ def _load_sherpa():
                 num_threads=SHERPA_THREADS,
                 sample_rate=16000,
                 feature_dim=80,
-                decoding_method="greedy_search",
             )
+            make = sherpa_onnx.OfflineRecognizer.from_transducer
+            extra = _hotword_args()
+            try:
+                _sherpa = make(**common, **extra)
+            except Exception:
+                # 古い sherpa-onnx 等で使えなくても、聞き取り自体は止めない
+                log.exception("名前を優先する設定が使えないので今まで通り聞く")
+                _sherpa = make(**common, decoding_method="greedy_search")
+            finally:
+                if extra.get("hotwords_file"):
+                    os.unlink(extra["hotwords_file"])
     return _sherpa
 
 
