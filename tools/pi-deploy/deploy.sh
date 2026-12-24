@@ -141,6 +141,7 @@ if [ ${#changed[@]} -gt 0 ]; then
   export CHEER_CACHE="$STAGE/cache/songs" CHEER_SHEET_DIR="$STAGE/cache/sheets"
   export LLM_USAGE_PATH="$STAGE/llm_usage.json" LOG="$STAGE/server.log"
   export FALLBACK_LLM_BASE=http://127.0.0.1:9      # 試験でローカルの 3B を起こさない
+  unset MUSE_BRIDGE_URL     # 試験用の写しが、本番あてのミューズの返事を取ってしまわないように
   : > "$STAGE/server.log"
   ( cd "$STAGE" && exec "$PY" app.py >> "$STAGE/server.log" 2>&1 ) &
   SRV=$!
