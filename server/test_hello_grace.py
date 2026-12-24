@@ -20,7 +20,7 @@ REQ = (
     "Host: " + HOST + "\r\n"
     "Client-Id: hello-grace-test\r\n"
     "Connection: Upgrade\r\n"
-    "Device-Id: 80:45:6b:4d:e9:84\r\n"
+    "Device-Id: aa:bb:cc:dd:ee:13\r\n"
     "Protocol-Version: 1\r\n"
     "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
     "Sec-WebSocket-Version: 13\r\n"

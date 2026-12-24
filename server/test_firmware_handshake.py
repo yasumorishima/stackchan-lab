@@ -21,9 +21,9 @@ PATH = "/ws"
 
 headers = {
     "Authorization": "Bearer stackchan-local",
-    "Client-Id": "13d7f426-4d5c-4b75-8a2d-03c14de777c0",
+    "Client-Id": "00000000-0000-4000-8000-000000000012",
     "Connection": "Upgrade",
-    "Device-Id": "80:45:6b:4d:e9:84",
+    "Device-Id": "aa:bb:cc:dd:ee:12",
     "Protocol-Version": "1",
     "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
     "Sec-WebSocket-Version": "13",
