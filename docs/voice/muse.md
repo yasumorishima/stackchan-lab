@@ -46,7 +46,7 @@ flowchart LR
 
 - 本体サーバー側：[`server/muse_link.py`](../../server/muse_link.py)（話す相手の切り替えと、返事の預かり）
 - 試験：[`server/test_muse_link.py`](../../server/test_muse_link.py)・[`server/test_muse_e2e.py`](../../server/test_muse_e2e.py)（偽の中継を使うので、Muse が無くても走ります）
-- 中継のプログラムと接続の設定は、非公開の `stackchan-muse-bridge` にあります。接続先や機器の ID を書くためです。
+- 中継のプログラムと接続の設定は、[stackchan-muse-bridge](https://github.com/yasumorishima/stackchan-muse-bridge) 🔒 *(private)* にあります。接続先や機器の ID を書くためです。
 
 ## まだのこと
 
