@@ -40,7 +40,8 @@ TALK_WAIT = float(os.environ.get("MUSE_TALK_WAIT", "15"))
 ACK_WAIT = float(os.environ.get("MUSE_ACK_WAIT", "6"))
 
 SAY_ENTER = "ミューズにつなぐね。話しおわったら、おわり、と言ってね。"
-SAY_OFFLINE = "いまはつながっていません。"
+SAY_OFFLINE = "いまはつながっていません。ミューズのアプリで、つなぎ直して、と頼んでね。"
+SAY_QUIET = "声が小さくて送れなかったよ。スタック、と呼んでから、もう一度言ってね。"
 SAY_SENT = "ミューズに伝えたよ。"
 SAY_BUSY = "ミューズの返事がたまっているから、少し待ってね。"
 SAY_ERROR = "うまく伝えられなかったよ。もう一度言ってみて。"

@@ -34,6 +34,8 @@ _TAIL = re.compile(r"スタックチャン" + _SEP + "$")
 # はっきり聞こえていれば呼びかけ
 _NEAR = re.compile(r"^.{1,6}?スタックチャン")
 _TRIM = re.compile("^" + _SEP)
+# 名前のすぐ後がこれなら、名前ごと 1 つの文（切ると「と遊びたい」だけが残る）
+_ABOUT = re.compile(r"ト(?:話|ハナ|会話|シャベ|喋|遊|アソ)|ッテ")
 
 
 def _kana(text: str):
@@ -56,6 +58,8 @@ def split_call(text: str) -> tuple:
     m = _LONG.match(kana) or _SHORT.match(kana)
     if not m and not _TAIL.search(kana):
         m = _NEAR.match(kana)
+    if m and _ABOUT.match(kana[m.end():]):
+        return True, text             # 名前も文の一部（「スタックちゃんと遊びたい」）
     if m:
         rest = _TRIM.sub("", text[pos[m.end()]:])
         again, more = split_call(rest) if rest else (False, "")

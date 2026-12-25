@@ -255,6 +255,11 @@ def worth_answering(text: str, last_spoke_age: float,
     return True
 
 
+def is_words(text: str) -> bool:
+    """物音の聞き違いではなく、文を言ったとみてよいか（3 字以上で相槌でない）。"""
+    return len(_FILLER_PUNCT.sub("", text or "")) >= 3 and not _is_filler(text)
+
+
 def _is_filler(text: str) -> bool:
     """相槌（または 1 字だけの認識）か。連続カウンタの判定に使う。"""
     t = _FILLER_PUNCT.sub("", text or "")
@@ -1965,6 +1970,7 @@ async def ws_handler(request: web.Request):
                         and got < WAKE_NUDGE_FRAMES and not ws.closed):
                     log.info("音がほとんど来ないので声をかけて起こす"
                              "（届いた %d フレーム）", got)
+                    state["no_greet"] = True     # 声はかけた。「はい！」は重ねない
                     await speak(WAKE_GREETING)
                     state["call_until"] = time.monotonic() + CALL_WAIT_SEC
             except asyncio.CancelledError:
@@ -2232,6 +2238,13 @@ async def ws_handler(request: web.Request):
             muse.leave(device_id)
             await say_plain(muse_link.SAY_EXIT)
             return True
+        if loud < QUIET_RATIO and is_words(text):
+            # 外へは送らないが、黙って捨てもしない。Muse の返事のすぐあとの質問が、
+            # 小さい声だったために無視された（実機 2026-12-24 22:50）
+            log.info("小さな声なのでミューズへは送らず、言い直してもらう"
+                     "（閾値の %.1f 倍）: %r", loud, text)
+            await say_plain(muse_link.SAY_QUIET)
+            return True
         if loud < QUIET_RATIO:
             # 小さな音（テレビや周りの声）の聞き取りは、外へ送らない。ふだんの会話は
             # こちらが話した直後なら小さい声も通すが、ミューズあてでは通さない
@@ -2404,9 +2417,19 @@ async def ws_handler(request: web.Request):
                     text = rest
                     # 用件が 2 字（「天気」）でも、呼ばれているので答える
                     loud = max(loud, QUIET_RATIO)
-                elif not bye and not worth_answering(text, age, streak,
-                                                     False, loud):
+                elif not bye and not worth_answering(
+                        # 起こされた直後の小さな声の用件は、まだ何も話していなくても聞く
+                        text, 0.0 if is_words(text) else age, streak,
+                        False, loud):
                     log.info("用件を待っている間の物音には答えない: %r", text)
+                    if (first and not state.get("greeted")
+                            and not state.get("no_greet")):
+                        # 顔をタップした音が「うん」になり、起きた時の「はい！」が
+                        # 出なかった（実機 2026-12-24 に 2 回）
+                        state["greeted"] = True
+                        await speak(CALL_ACK)
+                        state["last_spoke"] = time.monotonic()
+                        state["call_until"] = time.monotonic() + CALL_WAIT_SEC
                     return
                 state["call_until"] = 0.0
             elif not worth_answering(text, age, streak, first, loud):
@@ -2606,10 +2629,16 @@ async def ws_handler(request: web.Request):
         """起こされたらすぐ「はい！」と返す。もう話し始めていたら言わずに聞く。"""
         try:
             await asyncio.sleep(CONNECT_ACK_SEC)
+            # 音がしている間は待つ。言葉なら用件として答え、物音ならそちらで返事をする
+            end = time.monotonic() + 5.0
+            while (state["speech_ms"] > 0.0 and not state.get("heard_any")
+                   and not ws.closed and time.monotonic() < end):
+                await asyncio.sleep(0.1)
             if (ws.closed or not state["listening"] or state["speech_ms"] > 0.0
                     or state.get("heard_any") or state.get("no_greet")):
                 return
             log.info("つながったので「%s」と言う", CALL_ACK)
+            state["greeted"] = True
             state["listening"] = False      # 自分の声を拾わない
             pcm_chunks.clear()
             await speak(CALL_ACK)

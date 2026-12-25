@@ -22,6 +22,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import aiohttp
+import numpy as np
 from aiohttp import web
 
 import app
@@ -96,9 +97,12 @@ class Device:
     async def listen(self, mode="auto"):
         await self.ws.send_str(json.dumps({"type": "listen", "state": "start", "mode": mode}))
 
-    async def speak(self):
+    async def speak(self, rms=None):
         """声があったと分かる音を 1 秒、続けて静けさを 1.5 秒（実時間で）。"""
-        pcm = app.tone_pcm(UP_RATE, 1.0, 440.0) + bytes(2 * int(UP_RATE * 1.5))
+        tone = np.frombuffer(app.tone_pcm(UP_RATE, 1.0, 440.0), dtype=np.int16)
+        if rms:                              # 小さな声
+            tone = tone * (rms / np.sqrt(np.mean(tone.astype(float) ** 2)))
+        pcm = tone.astype(np.int16).tobytes() + bytes(2 * int(UP_RATE * 1.5))
         for p in self.enc.encode_stream(pcm):
             await self.ws.send_bytes(p)
             await asyncio.sleep(FRAME_MS / 1000.0)
@@ -236,6 +240,15 @@ async def main():
         script.clear()
         check("すぐ届いた返事には前置きを付けない",
               muse_link.SAY_HELD[:6] not in text_of(dev.said, m), dev.said[m:])
+
+        # 3b. 返事のすぐあとの小さな声は、送らないが黙って捨てない（実機 2026-12-24）
+        n = len(dev.said)
+        script.append("おすすめの本はある")
+        await dev.speak(rms=190)
+        check("小さな声は、言い直してもらう",
+              await dev.wait_said("声が小さくて", 10, n), dev.said[n:])
+        check("小さな声は送らない", len(fb.got) == 1, fb.got)
+        await dev.quiet()
 
         # 4. 返事の前に切れたら預かり、つなぎ直した時に読む
         n = await say("もう一つ聞くよ")
@@ -441,7 +454,19 @@ async def main():
         check("音が届いている", dev.frames > 50, dev.frames)
         check("聞き取った文を本体へ知らせている",
               first_stts == ["ミューズと話す", "今日はいい天気だね", "ミューズと話す。",
-                             "明日の予定を教えて", "もう一つ聞くよ"], first_stts)
+                             "明日の予定を教えて", "おすすめの本はある",
+                             "もう一つ聞くよ"], first_stts)
+        # 7b. 顔をタップした音が「うん」になっても、起きた時の「はい！」を言う
+        app.WAKE_NUDGE_SEC = 6.0             # 上で縮めた待ち時間を本番と同じに戻す
+        tap = Device(s, url, "aa:bb:cc:dd:ee:0a")
+        await tap.connect()
+        await tap.listen()
+        script.append("うん")
+        await tap.speak()
+        await asyncio.sleep(3.0)
+        check("タップの音のあとに「はい！」を 1 回だけ言う",
+              tap.said == [app.CALL_ACK], tap.said)
+        await tap.close()
         await dev.close()
 
     await runner.cleanup()
