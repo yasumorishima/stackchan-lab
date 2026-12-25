@@ -255,6 +255,21 @@ def worth_answering(text: str, last_spoke_age: float,
     return True
 
 
+def worth_answering_while_waiting(text: str, last_spoke_age: float,
+                                  filler_streak: int = 0,
+                                  loudness: float = 99.0) -> bool:
+    """用件を待っている間（呼ばれた直後・つながった直後）に、返事をすべきか。
+
+    つながった直後はまだこちらが何も話していないので last_spoke_age が大きく、
+    小さめの用件が「遠くの音」として捨てられていた（実機 2026-12-24）。
+    起こされて待っているのだから、
+    3 字以上の相槌でない言葉は、小さくても用件として聞く。1〜2 字と相槌は今までどおり。
+    """
+    if len(_FILLER_PUNCT.sub("", text or "")) >= 3 and not _is_filler(text):
+        loudness = max(loudness, QUIET_RATIO)
+    return worth_answering(text, last_spoke_age, filler_streak, False, loudness)
+
+
 def _is_filler(text: str) -> bool:
     """相槌（または 1 字だけの認識）か。連続カウンタの判定に使う。"""
     t = _FILLER_PUNCT.sub("", text or "")
@@ -2404,8 +2419,8 @@ async def ws_handler(request: web.Request):
                     text = rest
                     # 用件が 2 字（「天気」）でも、呼ばれているので答える
                     loud = max(loud, QUIET_RATIO)
-                elif not bye and not worth_answering(text, age, streak,
-                                                     False, loud):
+                elif not bye and not worth_answering_while_waiting(
+                        text, age, streak, loud):
                     log.info("用件を待っている間の物音には答えない: %r", text)
                     return
                 state["call_until"] = 0.0

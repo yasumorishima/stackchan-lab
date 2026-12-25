@@ -47,6 +47,16 @@ LOUD_CASES = [
     ("スタックちゃん", OLD, 1.1, True, "名前を呼ばれたら小さくても返事"),
 ]
 
+# 起こされて用件を待っている間（last_spoke_age はつながった直後なので大きい）
+WAIT_CASES = [
+    ("少し静かに話して", OLD, 1.8, True, "実機 12-24: 起こしてすぐの小さめの用件"),
+    ("あれ", OLD, 1.6, False, "小さな 2 字は物音"),
+    ("うん", OLD, 99.0, False, "起動音の聞き違いの相槌"),
+    ("よいしょ", OLD, 1.8, False, "3 字以上でも相槌は無視"),
+    ("お", OLD, 3.0, False, "1 字は言葉ではない"),
+    ("今日の天気", JUST, 1.2, True, "「はい！」のあとの小さめの用件"),
+]
+
 
 def main():
     ok = True
@@ -64,6 +74,12 @@ def main():
         print("%-4s %-24s (%3.0fs・%.1f 倍) -> %-5s (期待 %s)  %s"
               % ("OK" if got == want else "NG", repr(text), age, loud, got,
                  want, memo))
+    for text, age, loud, want, memo in WAIT_CASES:
+        got = app.worth_answering_while_waiting(text, age, loudness=loud)
+        if got != want:
+            ok = False
+        print("%-4s %-24s (待ち・%.1f 倍) -> %-5s (期待 %s)  %s"
+              % ("OK" if got == want else "NG", repr(text), loud, got, want, memo))
     print("RESULT:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

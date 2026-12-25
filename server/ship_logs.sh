@@ -15,6 +15,8 @@ OFF="$LOG_REPO/.offset"
 
 cd "$LOG_REPO"
 git pull -q --rebase || true
+# 前回 push だけ失敗していたら、新しい行が無くても先に送る
+[ "$(git rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)" -gt 0 ] && { git push -q || true; }
 
 size=$(stat -c %s "$SERVER_LOG")
 off=$(cat "$OFF" 2>/dev/null || echo 0)
