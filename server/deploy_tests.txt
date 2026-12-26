@@ -9,3 +9,4 @@ test_filler.py
 test_call_name.py
 test_stream.py
 test_muse_link.py
+test_stock_price.py

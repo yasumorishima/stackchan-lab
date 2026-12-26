@@ -13,6 +13,7 @@ tool_calls の解釈・音声文字起こしの応答処理）が正しいかを
 import json
 import logging
 import os
+import re
 
 from aiohttp import web
 
@@ -42,6 +43,9 @@ def pick_tool(text, tools):
         if place:
             args["place"] = place
         return "get_weather", args
+    if "の株価" in text and "get_stock_price" in names:
+        company = re.split(r"[、）]", text.split("の株価")[0])[-1]
+        return "get_stock_price", {"company": company, "english_name": ""}
     if "音量" in text:
         for n in names:
             if "volume" in n:
@@ -50,7 +54,22 @@ def pick_tool(text, tools):
 
 
 async def chat(request):
+    """stream を頼まれたら、本物と同じ SSE の形で 1 回にまとめて返す。"""
     body = await request.json()
+    reply = await answer(request, body)
+    if not body.get("stream"):
+        return reply
+    msg = json.loads(reply.text)["choices"][0]["message"]
+    for i, c in enumerate(msg.get("tool_calls") or []):
+        c["index"] = i
+    r = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+    await r.prepare(request)
+    await r.write(("data: %s\n\ndata: [DONE]\n\n" % json.dumps(
+        {"choices": [{"index": 0, "delta": msg}]})).encode())
+    return r
+
+
+async def answer(request, body):
     seen["chat"] += 1
     msgs = body.get("messages") or []
     tools = body.get("tools") or []
