@@ -1654,7 +1654,8 @@ VERBATIM_TOOLS = {"get_cheer_song"}
 # ニュースの見出しを言い換えさせると中身を作った（実機 2026-11-28 09:40
 # 「ICC（国際刑事警察）」＝正しくは国際刑事裁判所）。もう一度聞く往復も省ける
 # 電車も同じ。都営しか取れていないのに「京急は通常通り」と言った（本番 2026-12-24）
-READ_AS_IS_TOOLS = {"get_news", "get_train"}
+# 株価も同じ。言い換えで日付と前日比が落ちた（本番 2026-12-26）
+READ_AS_IS_TOOLS = {"get_news", "get_train", "get_stock_price"}
 
 
 def shorten_reply(text: str, verbatim: bool = False) -> str:
@@ -2872,6 +2873,7 @@ async def on_startup(app):
         await asyncio.to_thread(local_stt.warmup, STT_BACKEND)
         log.info("local stt warmed up: %s", STT_BACKEND)
         app["stt_warm"] = asyncio.create_task(keep_stt_warm())
+    app["stock_names"] = asyncio.create_task(server_tools.stock_price.load_names(app["http"]))
     app["yomi_warm"] = asyncio.create_task(warm_song_readings(app["http"]))
     app["fuel_warm"] = asyncio.create_task(keep_fuel_fresh(app["http"]))
 
@@ -2920,7 +2922,7 @@ async def on_shutdown(app):
 
 
 async def on_cleanup(app):
-    for k in ("stt_warm", "fuel_warm", "yomi_warm", "muse_pump"):
+    for k in ("stt_warm", "fuel_warm", "yomi_warm", "stock_names", "muse_pump"):
         if app.get(k):
             app[k].cancel()
     await app["http"].close()

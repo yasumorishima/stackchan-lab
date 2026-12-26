@@ -21,6 +21,7 @@ import xml.etree.ElementTree as ET
 
 import aiohttp
 
+import stock_price
 from places import PLACES
 
 log = logging.getLogger("stackchan.tools")
@@ -3055,9 +3056,10 @@ SPECS = [{
     "type": "function",
     "function": {
         "name": "get_stock_index",
-        "description": "株価指数を調べる。日経平均（日本株）・ダウ平均・S&P500（米国株）。"
+        "description": "株価指数（市場全体）を調べる。日経平均（日本株）・ダウ平均・S&P500（米国株）。"
                        "「日経平均いくら？」「アメリカの株どう？」「株価教えて」など"
-                       "株の質問に使う。指定が無ければ 3 指数まとめて答える。",
+                       "株の質問に使う。指定が無ければ 3 指数まとめて答える。"
+                       "会社の名前があれば get_stock_price を使う。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -3066,6 +3068,24 @@ SPECS = [{
                           "description": "nikkei=日経平均、dow=ダウ平均、sp500=S&P500、nasdaq=ナスダック総合指数。"
                                          "省略すると全部"},
             },
+        },
+    },
+}, {
+    "type": "function",
+    "function": {
+        "name": "get_stock_price",
+        "description": "会社 1 社の最新の株価を調べる（日本と米国の上場企業）。"
+                       "「トヨタの株価」「アップルの株いくら？」など、会社の名前がある"
+                       "株の質問は必ずこれを使う。上場しているか分からない会社でも、まずこれで調べる。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "company": {"type": "string",
+                            "description": "会社の名前。言われたとおりの日本語。例: トヨタ、任天堂、アップル"},
+                "english_name": {"type": "string",
+                                 "description": "その会社の英語の名前。例: Toyota、Nintendo、Apple"},
+            },
+            "required": ["company", "english_name"],
         },
     },
 }, {
@@ -3352,6 +3372,7 @@ async def ask_mlb_stats(session, args, ctx=None) -> str:
 HANDLERS = {"get_weather": get_weather, "get_usdjpy": get_usdjpy,
             "ask_mlb_stats": ask_mlb_stats,
             "get_stock_index": get_stock_index,
+            "get_stock_price": stock_price.get_stock_price,
             "get_llm_quota": get_llm_quota,
             "get_crypto": get_crypto,
             "get_news": get_news,
