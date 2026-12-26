@@ -41,7 +41,14 @@ CASES = [
     ("スタックちゃんと遊びたい", True, "スタックちゃんと遊びたい"),
     ("スタックちゃんって何歳", True, "スタックちゃんって何歳"),
     ("スタックちゃん東京の天気", True, "東京の天気"),
+    ("もしもし", True, ""),
+    ("もしもーし。", True, ""),
+    ("もしもし、もしもし", True, ""),
+    ("もしもしスタック明日の天気", True, "明日の天気"),
     # 呼んでいない
+    ("もしもし、佐藤です", False, "もしもし、佐藤です"),
+    ("もしも雨なら", False, "もしも雨なら"),
+    ("もし", False, "もし"),
     ("今日の天気", False, "今日の天気"),
     ("はなちゃんお茶飲む", False, "はなちゃんお茶飲む"),
     ("赤ちゃんが寝てるよ", False, "赤ちゃんが寝てるよ"),
@@ -80,7 +87,7 @@ async def live():
         return app.resample_linear(pcm, app.DOWN_RATE, 16000)
 
     said = {t: await voice(t) for t in
-            ("今日の天気を教えて", "スタックちゃん", "今日のニュースを教えて")}
+            ("今日の天気を教えて", "スタックちゃん", "もしもし", "今日のニュースを教えて")}
     url = "ws://%s:%s/ws" % (os.environ.get("HOST", "127.0.0.1"),
                              os.environ.get("PORT", "8000"))
     async with aiohttp.ClientSession() as s:
@@ -141,6 +148,10 @@ async def live():
             check("名前だけで、すぐ「%s」と返す" % app.CALL_ACK,
                   bool(got) and got[0].startswith(app.CALL_ACK[:2])
                   and got[1] < 2.5, got)
+            await asyncio.sleep(app.CALL_WAIT_SEC + 1)
+            got = await ask("もしもし", 8)
+            check("「もしもし」だけでも「%s」と返す" % app.CALL_ACK,
+                  bool(got) and got[0].startswith(app.CALL_ACK[:2]), got)
             got = await ask("今日のニュースを教えて", 20)
             check("そのあとは名前なしで用件に答える", bool(got), got)
 

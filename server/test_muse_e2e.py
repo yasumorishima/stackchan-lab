@@ -461,7 +461,7 @@ async def main():
         tap = Device(s, url, "aa:bb:cc:dd:ee:0a")
         await tap.connect()
         await tap.listen()
-        script.append("うん")
+        script.append("うわ")
         await tap.speak()
         await asyncio.sleep(3.0)
         check("タップの音のあとに「はい！」を 1 回だけ言う",
