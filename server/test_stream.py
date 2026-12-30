@@ -169,6 +169,11 @@ async def main():
     check("見つからなければ言わない",
           app.WIKI_NOTE not in "".join(parts) and app.WIKI_NOTE not in reply, repr(parts))
 
+    # 10) システム文の言い回しをそのまま声に出さない（実機 2026-12-30）
+    said = app.clean_reply("見つかりませんでした。詳しいことは分からないと正直にお伝えします。")
+    check("「正直にお伝えします」と言わない",
+          said == "見つかりませんでした。詳しいことは分からないです。", repr(said))
+
 asyncio.run(main())
 print("")
 print("%d/%d" % (ok, ok + ng))

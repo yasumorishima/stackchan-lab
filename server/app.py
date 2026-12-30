@@ -1400,6 +1400,8 @@ def sing_request_name(text: str):
 TOOL_TAG_RE = re.compile(r"</?tool_call>|</?function_call>|</?tool_response>",
                          re.IGNORECASE)
 TOOL_KEY_RE = re.compile(r"\"(?:name|arguments|parameters)\"\s*:")
+# システム文の「分からないと正直に言います」を、そのまま声に出した（実機 2026-12-30）
+HONEST_RE = re.compile(r"[分わ]からないと[、\s]*正直に(?:お?伝えし?ます|お?答えし?ます|言います)(?:ね|よ)?")
 # 発話へ添えた時刻（server_tools.jst_stamp の形）を、そのまま返答に書き写して
 # くることがある。読み上げても邪魔なので落とす。jst_stamp の形だけを狙う
 # （年・曜日・時刻はどれも欠けうるが、括弧の中が日時だけの場合に限る）
@@ -1616,6 +1618,7 @@ def clean_reply(text) -> str:
     if "\ufffd" in text:
         log.warning("文字化けの文は読まない: %r", text[:40])
         return ""
+    text = HONEST_RE.sub("分からないです", text)
     text = INVISIBLE_RE.sub("", text)
     text = ELLIPSIS_RUN_RE.sub("…", text)
     text = fix_reading(text)
@@ -2266,9 +2269,22 @@ async def ws_handler(request: web.Request):
             await say_plain(muse_link.SAY_ERROR)
         return True
 
-    async def speak_muse(text, held):
+    async def ask_muse(question, sentences, used, loud):
+        """調べても分からなかった質問を、ミューズに聞く。聞けたら言う一言、違えば ""。
+
+        送るのはこの質問の文だけ。返事は遅れて届くので muse_voice が読む。"""
+        if (not muse_link.enabled() or not muse_link.ASK or loud < QUIET_RATIO
+                or not muse_link.gave_up(sentences, "search_web" in used)):
+            return ""
+        res = await muse.send(session, device_id, session_id, question, ask=True)
+        log.info("分からなかったのでミューズに聞く（%s）: %s", res, question)
+        return fix_reading(muse_link.SAY_ASK) if res == "ok" else ""
+
+    async def speak_muse(text, held, asked=False):
         await send_json({"type": "llm", "emotion": "happy", "text": "😀"})
-        await speak((fix_reading(muse_link.SAY_HELD) if held else "") + text)
+        head = (muse_link.SAY_ASKED if asked
+                else muse_link.SAY_HELD if held else "")
+        await speak(fix_reading(head) + text)
         state["last_spoke"] = time.monotonic()
 
     async def muse_voice():
@@ -2328,7 +2344,8 @@ async def ws_handler(request: web.Request):
                 log.info("ミューズの返事を読む（%s%d 字）",
                          "預かっていた分・" if held else "", len(text))
                 rx0 = state.get("rx", 0)
-                job = asyncio.create_task(speak_muse(text, held))
+                job = asyncio.create_task(speak_muse(
+                    text, held, item.get("asked", False)))
                 state["task"] = job
                 if state["auto"]:
                     job.add_done_callback(rearm_listening)
@@ -2474,6 +2491,12 @@ async def ws_handler(request: web.Request):
             if asked and await sing_without_llm(asked):
                 return
             filler = None
+            used = []            # この質問で使った道具
+
+            async def call_noting(name, args):
+                used.append(name)
+                return await call_tool(name, args)
+
             if asked:
                 task = asyncio.create_task(respond(
                     session, state["history"], tools=tools,
@@ -2488,7 +2511,7 @@ async def ws_handler(request: web.Request):
                 queue = asyncio.Queue()
                 feed = SentenceFeed(queue)
                 task = asyncio.create_task(respond_feeding(
-                    session, state["history"], tools, call_tool, feed))
+                    session, state["history"], tools, call_noting, feed))
                 job = asyncio.ensure_future(queue.get())
                 filler = None
                 done, _ = await asyncio.wait({job}, timeout=THINK_SEC)
@@ -2510,6 +2533,15 @@ async def ws_handler(request: web.Request):
                                  line)
                         continue
                     yield line
+
+            async def _or_muse(src):
+                """「分からない」で終わったら、同じ読み上げの続きでミューズに聞く。"""
+                async for line in src:
+                    yield line
+                if not asked:
+                    more = await ask_muse(text, feed.said, used, loud)
+                    if more:
+                        yield more
 
             if first is not None and state.get("song") and                     NEGATIVE_SONG_RE.search(first):
                 log.info("歌は用意できているので最初の文を差し替えた: %r", first)
@@ -2544,7 +2576,7 @@ async def ws_handler(request: web.Request):
                 src = (_filler_then_answer() if filler
                        else _aiter_queue(queue, first))
                 try:
-                    await speak(source=_no_deny(src))
+                    await speak(source=_or_muse(_no_deny(src)))
                 finally:
                     # 歌は読み上げのあと。ここで降ろす（読み上げが例外で
                     # 落ちても次の発話に持ち越さない）
@@ -2609,8 +2641,10 @@ async def ws_handler(request: web.Request):
                 await send_json({"type": "llm", "emotion": "happy",
                                  "text": "😀"})
                 song = state.pop("song", None)
+                more = ("" if song or asked
+                        else await ask_muse(text, [reply], used, loud))
                 try:
-                    await speak(reply)
+                    await speak(reply + more)
                 finally:
                     if song:
                         await sing_song(song)
