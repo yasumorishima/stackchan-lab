@@ -149,6 +149,11 @@ async def main():
     async def answer(session, history, tools, call_tool, feed):
         llm_calls.append(app.last_user_text(history))
         try:
+            if "黙る言葉" in llm_calls[-1]:
+                # 道具を呼び続けて本文が出なかった時（実機 2026-12-30）
+                await call_tool("search_web", {"query": ""})
+                await feed.add(app.WIKI_NOTE + "\n")
+                return "うまく答えられませんでした。", []
             if "謎の言葉" in llm_calls[-1]:
                 await call_tool("search_web", {"query": ""})     # 空なので外へは出ない
                 await feed.add(UNKNOWN)
@@ -453,6 +458,12 @@ async def main():
         check("返事が届いたら「ミューズに聞いたよ」と言って読む",
               await dev.wait_said("合言葉", 20, m)
               and "ミューズに聞いたよ" in text_of(dev.said, m), dev.said[m:])
+        await dev.quiet()
+        n = await say("黙る言葉って何")
+        check("本文が出なくても黙らず、ミューズに聞く",
+              await dev.wait_said("ミューズに聞いてみるね", 15, n)
+              and "うまく答えられませんでした" in text_of(dev.said, n)
+              and fb.got[-1][1] == "黙る言葉って何", dev.said[n:])
         await dev.quiet()
         fb.connected = False
         sent_before = len(fb.got)
