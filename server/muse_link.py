@@ -7,6 +7,9 @@
   「ミューズと話す」 → それ以後の発話をミューズへ送る
   「おわり」         → ふだんの会話へ戻る
 
+ふだんの会話で、調べても分からなかった時は、その質問だけをミューズへ送って聞く
+（user 2026-12-30「わからないとき、museに確認して回答すればいいのに」）。
+
 ミューズの返事は数十秒おくれて届くことがある。届いた返事は、送った本体が
 つながっていればその場で読み、切れていれば次につながるまで預かる。
 
@@ -47,6 +50,8 @@ SAY_BUSY = "ミューズの返事がたまっているから、少し待って�
 SAY_ERROR = "うまく伝えられなかったよ。もう一度言ってみて。"
 SAY_EXIT = "ミューズとの話をおわるね。"
 SAY_HELD = "ミューズです。"
+SAY_ASK = "ミューズに聞いてみるね。"
+SAY_ASKED = "ミューズに聞いたよ。"
 SAY_UNREADABLE = "ミューズの返事を読めなかったよ。"
 # 黙っていなくても、「ミューズと話す」からこの秒数でふだんの会話へ戻す
 MODE_MAX = float(os.environ.get("MUSE_MODE_MAX", "3600"))
@@ -75,8 +80,43 @@ _EXIT = re.compile(
     r"|(?:おわ|終わ|終)(?:る|って|ろう)|やめる|やめて|ストップ|バイバイ)ー*$")
 
 
+# 調べても分からなかった時に、ミューズに聞くか
+ASK = os.environ.get("MUSE_ASK", "1") not in ("0", "false", "no")
+
+# 分からないと言い切って終わる文。「正確には分かりませんが、約 3 万人」は答えているので違う
+_END = r"[^、。]{0,10}[。．！!？?…\s]*$"
+_UNKNOWN = re.compile(
+    r"(?:見つか(?:りません|ら(?:な|ず))|見つけられ|[分わ]か(?:りません|りかね|らな)"
+    r"|確認でき(?:ません|な)|情報(?:は|が)?(?:ありません|な[いか])|載っていな"
+    r"|答えられ(?:ません|な)|答えでき(?:ません|な))" + _END)
+# 調べる道具を使っていなくても、ミューズなら答えられそうな断り方
+_CANNOT = re.compile(
+    r"(?:お?答えでき(?:ません|な)|調べられ(?:ません|な)|情報(?:は|を)?持って(?:いな|いません|な))"
+    + _END)
+# 聞き取れなかった・聞き返している・応援歌が無い、はミューズに聞いても仕方がない
+_NOT_FOR_MUSE = re.compile(r"意味が|内容が|教えて(?:くれ|もらえ|くだ|ね)|応援歌|の歌")
+
+
 def enabled() -> bool:
     return bool(URL)
+
+
+def gave_up(sentences, searched: bool) -> bool:
+    """答えの文の並びが「分からない」で終わったか。
+
+    searched は、この質問で調べる道具（search_web）を使ったか。使っていない
+    「分からない」は家の中のこと（置いた場所など）もあるので、外へは聞かない。"""
+    text = "".join(sentences)
+    if _NOT_FOR_MUSE.search(text):
+        return False
+    for s in re.split(r"(?<=[。．！!？?\n])", text):
+        s = s.strip()
+        if not s or s.startswith("ウィキペディアで確認") or re.fullmatch(
+                r"(?:ごめん(?:ね|なさい)?|すみません|うーん|うん)[、。！!…\s]*", s):
+            continue
+        # 答えは最初の文に出る。あとの文の「分からない」は補足
+        return bool((_UNKNOWN if searched else _CANNOT).search(s))
+    return False
 
 
 def _norm(text: str) -> str:
@@ -104,6 +144,7 @@ class Link:
         self.url = URL if url is None else url.rstrip("/")
         self.mode = {}       # 本体 -> 最後にミューズあてのやり取りをした時刻
         self.sent = {}       # 発話の id -> (本体, 送った接続, 時刻)
+        self.asked = set()   # 分からなくて聞いた発話の id（返事の前に一言そえる）
         self.held = {}       # 本体 -> deque[{"text","got","conn","id"}]
         self.bell = {}       # 本体 -> asyncio.Event（返事が入ったら鳴る）
         self.reader = {}     # 本体 -> 返事を読む接続（いちばん新しいもの）
@@ -157,8 +198,10 @@ class Link:
             log.info("ブリッジに聞けなかった: %s", type(e).__name__)
             return False
 
-    async def send(self, session, device, conn, text: str) -> str:
-        """発話をミューズへ送る。戻り値は ok / offline / busy / error。"""
+    async def send(self, session, device, conn, text: str, ask: bool = False) -> str:
+        """発話をミューズへ送る。戻り値は ok / offline / busy / error。
+
+        ask は、ふだんの会話で分からなかった質問を聞く時。"""
         try:
             async with session.post(self.url + "/utterance", json={"text": text},
                                     timeout=aiohttp.ClientTimeout(total=5)) as r:
@@ -170,7 +213,10 @@ class Link:
                     now = time.time()
                     for old in [k for k, v in self.sent.items() if now - v[2] > REPLY_TTL]:
                         del self.sent[old]
+                        self.asked.discard(old)
                     self.sent[uid] = (device, conn, now)
+                    if ask:
+                        self.asked.add(uid)
                     self.touch(device)
                     return "ok"
                 if r.status == 503:
@@ -236,7 +282,8 @@ class Link:
         except (TypeError, ValueError):
             age = 0.0
         self.push(device, {"text": text.strip(), "got": time.time() - age,
-                           "conn": conn, "id": uid})
+                           "conn": conn, "id": uid, "asked": uid in self.asked})
+        self.asked.discard(uid)
         log.info("ミューズから（%d 字・預かり %d 件）: %s", len(text),
                  len(self.held.get(device, ())), text.strip())
 

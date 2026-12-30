@@ -6,6 +6,7 @@
 聞き取りは名前をよく崩す（「はいたくちゃん」「サックちゃん」など）ので、
 音の形で当てる。「はなちゃん」「赤ちゃん」「スタッフの人」には反応しない。
 """
+import difflib
 import re
 
 # 名前の頭が漢字に化ける（拓ちゃん・作ちゃん）。読みに直してから当てる
@@ -33,7 +34,10 @@ _TAIL = re.compile(r"スタックチャン" + _SEP + "$")
 # 前の言葉が崩れても（「名刺スタックちゃん」＝「ねえ、スタックちゃん」）名前が
 # はっきり聞こえていれば呼びかけ
 _NEAR = re.compile(r"^.{1,6}?スタックチャン")
+# 名前を忘れて言い、名前を付けて言い直した形（「日経平均、スタック、日経平均」）
+_AGAIN = re.compile(r"(?:スタック|スタッグ|シュタック)(?:%s(?:チャン|サン))?" % _SEP)
 _TRIM = re.compile("^" + _SEP)
+_MARKS = re.compile(_SEP.rstrip("*") + "+")
 # 「もしもし」だけなら、名前と同じ呼びかけ（user 2026-12-26）。用件が続く時は電話かも
 # しれないので、名前が無ければ反応しない
 _HELLO = re.compile("^" + _SEP + r"(?:モー*シー*%s){2,}[ッー]?" % _SEP + "$")
@@ -72,4 +76,13 @@ def split_call(text: str) -> tuple:
     m = _TAIL.search(kana)
     if m:
         return True, text[:pos[m.start()]].rstrip(" 、。，．・")
+    m = _AGAIN.search(kana)
+    if m:
+        # 名前が途中にあるだけでは反応しない（「荷物をスタックして置いて」）。
+        # 前と後ろが同じ用件の時だけ、言い直しとみなす（実機 2026-12-30）
+        before = _MARKS.sub("", kana[:m.start()])
+        after = _MARKS.sub("", kana[m.end():])
+        if (len(after) >= 2 and difflib.SequenceMatcher(
+                None, before, after).ratio() >= 0.7):
+            return True, _TRIM.sub("", text[pos[m.end()]:])
     return False, text

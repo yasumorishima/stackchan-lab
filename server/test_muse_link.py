@@ -109,11 +109,33 @@ class FakeBridge:
         await self.runner.cleanup()
 
 
+# (答え, 調べる道具を使ったか, ミューズに聞くか)
+GAVE_UP = [
+    ("ウィキペディアで確認しました。すみません、山田の丸焼きに関する情報は見つかりませんでした。", True, True),
+    ("ごめんね。それは分からないです。", True, True),
+    ("ごめんね、リアルタイムの飲食店情報は持っていないので、今はお答えできないです。", False, True),
+    ("うまく答えられませんでした。", True, True),
+    # 答えている
+    ("オーロラは空が光る現象だよ。いつ見られるかは分からないよ。", True, False),
+    ("正確には分かりませんが、約3万人です。", True, False),
+    # 家の中のこと・聞き取れなかった・聞き返し・応援歌
+    ("ごめんね、置いた場所はわからないよ。", False, False),
+    ("すみません、ちょっと意味が分かりませんでした。", True, False),
+    ("ちょっと分からないです。もう少し教えてくれる？", True, False),
+    ("山田選手の応援歌は見つかりませんでした。", True, False),
+    ("", True, False),
+]
+
+
 async def main():
     for text, want in ENTER:
         check("話す相手を替える頼みか %r -> %s" % (text, want), muse_link.wants_enter(text) == want)
     for text, want in EXIT:
         check("「おわり」か %r -> %s" % (text, want), muse_link.wants_exit(text) == want)
+
+    for text, searched, want in GAVE_UP:
+        check("分からないで終わったか %r（調べた=%s）-> %s" % (text, searched, want),
+              muse_link.gave_up([text], searched) == want)
 
     fb = FakeBridge()
     url = await fb.start()

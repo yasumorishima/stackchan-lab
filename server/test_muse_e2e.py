@@ -33,6 +33,7 @@ from test_muse_link import FakeBridge
 UP_RATE, FRAME_MS = 16000, 60
 DEVICE_ID = "aa:bb:cc:dd:ee:07"
 NORMAL = "ふつうの返事だよ。"
+UNKNOWN = "ごめんね、それは見つかりませんでした。"
 
 fails = []
 
@@ -148,6 +149,10 @@ async def main():
     async def answer(session, history, tools, call_tool, feed):
         llm_calls.append(app.last_user_text(history))
         try:
+            if "謎の言葉" in llm_calls[-1]:
+                await call_tool("search_web", {"query": ""})     # 空なので外へは出ない
+                await feed.add(UNKNOWN)
+                return UNKNOWN, []
             await feed.add(NORMAL)
             return NORMAL, []
         finally:
@@ -432,6 +437,31 @@ async def main():
         await dev.quiet()
         check("期限を過ぎたらミューズへ送らない",
               len(fb.got) == sent_before and llm_calls[-1] == "期限のあとの話", (fb.got, llm_calls))
+
+        # 5c. ふだんの会話で、調べても分からなければミューズに聞く
+        sent_before = len(fb.got)
+        n = await say("謎の言葉って何")
+        check("分からなければ「ミューズに聞いてみるね」と続ける",
+              await dev.wait_said("ミューズに聞いてみるね", 15, n)
+              and "見つかりませんでした" in text_of(dev.said, n), dev.said[n:])
+        await dev.quiet()
+        check("送るのはその質問だけ",
+              [t for _, t in fb.got[sent_before:]] == ["謎の言葉って何"], fb.got[sent_before:])
+        check("話す相手は、ふだんの会話のまま", not link.mode_on(DEVICE_ID))
+        m = len(dev.said)
+        fb.reply(fb.got[-1][0], "それは昔の合言葉です。")
+        check("返事が届いたら「ミューズに聞いたよ」と言って読む",
+              await dev.wait_said("合言葉", 20, m)
+              and "ミューズに聞いたよ" in text_of(dev.said, m), dev.said[m:])
+        await dev.quiet()
+        fb.connected = False
+        sent_before = len(fb.got)
+        n = await say("謎の言葉をもう一度")
+        await dev.wait_said("見つかりませんでした", 15, n)
+        await dev.quiet()
+        check("ミューズがいなければ、分からないとだけ言う",
+              "ミューズ" not in text_of(dev.said, n) and len(fb.got) == sent_before, dev.said[n:])
+        fb.connected = True
 
         # 6. 話している途中でミューズがいなくなったら、知らせて戻る
         n = await say("ミューズにつないで")
