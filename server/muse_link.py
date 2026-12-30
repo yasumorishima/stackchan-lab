@@ -94,7 +94,8 @@ _CANNOT = re.compile(
     r"(?:お?答えでき(?:ません|な)|調べられ(?:ません|な)|情報(?:は|を)?持って(?:いな|いません|な))"
     + _END)
 # 聞き取れなかった・聞き返している・応援歌が無い、はミューズに聞いても仕方がない
-_NOT_FOR_MUSE = re.compile(r"意味が|内容が|教えて(?:くれ|もらえ|くだ|ね)|応援歌|の歌")
+_HEARD_BAD = re.compile(r"意味が|内容が|応援歌|の歌")
+_NOT_FOR_MUSE = re.compile(_HEARD_BAD.pattern + r"|教えて(?:くれ|もらえ|くだ|ね)")
 
 
 def enabled() -> bool:
@@ -107,7 +108,8 @@ def gave_up(sentences, searched: bool) -> bool:
     searched は、この質問で調べる道具（search_web）を使ったか。使っていない
     「分からない」は家の中のこと（置いた場所など）もあるので、外へは聞かない。"""
     text = "".join(sentences)
-    if _NOT_FOR_MUSE.search(text):
+    # 調べたのに見つからない時の「手がかりがあれば教えて」は、聞き返しではない
+    if (_HEARD_BAD if searched else _NOT_FOR_MUSE).search(text):
         return False
     for s in re.split(r"(?<=[。．！!？?\n])", text):
         s = s.strip()
@@ -135,6 +137,16 @@ def wants_exit(text: str) -> bool:
 
 def is_test(device) -> bool:
     return str(device).lower().startswith(TEST_DEVICE)
+
+
+def with_topic(question: str, words) -> str:
+    """「もっと教えて」のように何の話か分からない質問へ、調べた言葉を添える。
+
+    ミューズは前のやり取りを知らないので、質問の文だけでは答えられない。"""
+    topic = next((w.strip() for w in words if w and w.strip()), "")
+    if not topic or all(p in question for p in topic.split()):
+        return question
+    return "%sについて。%s" % (topic, question)
 
 
 class Link:

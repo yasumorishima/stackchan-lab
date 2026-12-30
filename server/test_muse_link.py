@@ -121,7 +121,9 @@ GAVE_UP = [
     # 家の中のこと・聞き取れなかった・聞き返し・応援歌
     ("ごめんね、置いた場所はわからないよ。", False, False),
     ("すみません、ちょっと意味が分かりませんでした。", True, False),
-    ("ちょっと分からないです。もう少し教えてくれる？", True, False),
+    ("ちょっと分からないです。もう少し教えてくれる？", False, False),
+    ("ごめんね、今の情報では「山田の丸焼き」は見つけられませんでした。"
+     "手がかりがあれば教えてくれると助かります！", True, True),
     ("山田選手の応援歌は見つかりませんでした。", True, False),
     ("", True, False),
 ]
@@ -136,6 +138,12 @@ async def main():
     for text, searched, want in GAVE_UP:
         check("分からないで終わったか %r（調べた=%s）-> %s" % (text, searched, want),
               muse_link.gave_up([text], searched) == want)
+
+    for q, words, want in (("オーロラって何", ["オーロラ"], "オーロラって何"),
+                           ("もっと教えて", ["オーロラ", "オーロラ 仕組み"], "オーロラについて。もっと教えて"),
+                           ("これは何", [""], "これは何")):
+        got = muse_link.with_topic(q, words)
+        check("何の話か分からない質問には調べた言葉を添える %r" % q, got == want, got)
 
     fb = FakeBridge()
     url = await fb.start()

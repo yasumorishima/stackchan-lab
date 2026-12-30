@@ -2272,10 +2272,12 @@ async def ws_handler(request: web.Request):
     async def ask_muse(question, sentences, used, loud):
         """調べても分からなかった質問を、ミューズに聞く。聞けたら言う一言、違えば ""。
 
-        送るのはこの質問の文だけ。返事は遅れて届くので muse_voice が読む。"""
+        送るのはこの質問の文と、調べた言葉だけ。返事は遅れて届くので muse_voice が読む。"""
+        words = [str(a.get("query") or "") for n, a in used if n == "search_web"]
         if (not muse_link.enabled() or not muse_link.ASK or loud < QUIET_RATIO
-                or not muse_link.gave_up(sentences, "search_web" in used)):
+                or not muse_link.gave_up(sentences, bool(words))):
             return ""
+        question = muse_link.with_topic(question, words)
         res = await muse.send(session, device_id, session_id, question, ask=True)
         log.info("分からなかったのでミューズに聞く（%s）: %s", res, question)
         return fix_reading(muse_link.SAY_ASK) if res == "ok" else ""
@@ -2491,10 +2493,10 @@ async def ws_handler(request: web.Request):
             if asked and await sing_without_llm(asked):
                 return
             filler = None
-            used = []            # この質問で使った道具
+            used = []            # この質問で使った道具（名前, 引数）
 
             async def call_noting(name, args):
-                used.append(name)
+                used.append((name, args))
                 return await call_tool(name, args)
 
             if asked:
@@ -2538,8 +2540,18 @@ async def ws_handler(request: web.Request):
                 """「分からない」で終わったら、同じ読み上げの続きでミューズに聞く。"""
                 async for line in src:
                     yield line
+                said = list(feed.said)
+                if (said and not state.get("song")
+                        and all(s.startswith(WIKI_NOTE[:-1]) for s in said)):
+                    # 「ウィキペディアで確認しました。」だけ言って黙った（道具を呼び続けて
+                    # 本文が無い。実機 2026-12-30 18:21）。答えの文を最後に言う
+                    rest = (await task)[0].removeprefix(WIKI_NOTE)
+                    if rest:
+                        log.info("本文が流れなかったので、返事の文を言う: %s", rest)
+                        said.append(rest)
+                        yield rest
                 if not asked:
-                    more = await ask_muse(text, feed.said, used, loud)
+                    more = await ask_muse(text, said, used, loud)
                     if more:
                         yield more
 
